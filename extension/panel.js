@@ -401,7 +401,7 @@ async function takePending() {
   const quote = pending.text.slice(0, pageLimit()), short = quote.length > 140 ? `${quote.slice(0, 140)}…` : quote;
   const jobs = {
     explain: ['Explain this in plain words.', 'Explain'], summarize: ['Summarize this.', 'Summarize'],
-    translate: [`Translate this to ${settings.language}. If it is already in ${settings.language}, translate it to English. Give only the translation.`, 'Translate'],
+    translate: [`Translate this to ${settings.language}.${settings.language === 'English' ? '' : ` If it is already in ${settings.language}, translate it to English.`} Give only the translation.`, 'Translate'],
     rewrite: ['Improve the writing. Keep the meaning, language and tone. Give only the new text.', 'Improve']
   };
   const job = jobs[pending.action];

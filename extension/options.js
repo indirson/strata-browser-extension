@@ -5,7 +5,22 @@ const ALL = ['http://*/*', 'https://*/*'];
 const status = text => { $('status').textContent = text; };
 const read = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, $(f).value.trim()])), notify: $('notify').checked, approval: document.querySelector('[name=approval]:checked').value, baseUrl: cleanBaseUrl($('baseUrl').value) });
 
+const LANGUAGES = ['ar', 'bn', 'bg', 'ca', 'zh-Hans', 'zh-Hant', 'hr', 'cs', 'da', 'nl', 'en', 'fi', 'fr', 'de', 'el', 'he', 'hi', 'hu', 'id', 'it', 'ja', 'ko', 'ms', 'no', 'fa', 'pl', 'pt', 'ro', 'ru', 'sr', 'sk', 'es', 'sw', 'sv', 'ta', 'th', 'tr', 'uk', 'ur', 'vi'];
+/** Each language by its English name, which the model gets, and its own name. */
+function fillLanguages(saved) {
+  const inEnglish = new Intl.DisplayNames('en', { type: 'language' });
+  const options = LANGUAGES.map(code => {
+    const name = inEnglish.of(code), own = new Intl.DisplayNames(code, { type: 'language' }).of(code);
+    return new Option(own.toLowerCase() === name.toLowerCase() ? name : `${name} – ${own}`, name);
+  }).sort((a, b) => a.value.localeCompare(b.value));
+  const known = options.find(o => o.value.toLowerCase() === saved.trim().toLowerCase());
+  if (!known && saved.trim()) options.unshift(new Option(saved, saved)); // typed in an earlier version
+  $('language').replaceChildren(...options);
+  return known?.value || saved;
+}
+
 const s = await getSettings();
+s.language = fillLanguages(s.language);
 for (const f of FIELDS) $(f).value = s[f];
 $('notify').checked = s.notify;
 document.querySelector(`[value="${s.approval}"]`).checked = true;

@@ -15,7 +15,7 @@ This is a separate project. It talks to Strata through its local API and contain
 - **Stay in its own tab group.** The panel shows only on the tab where you opened it.
 - **Save chats** so you can search, reopen and continue them.
 - **Copy an answer or try again** with the buttons below it. Press **Esc** to stop an answer.
-- **Notify you** when it needs approval or is done while you are on another tab. You can turn this off in **Settings**.
+- **Notify you** when it needs approval or is done while you are on another tab. You can turn this off in **Settings**. If nothing appears, check that your computer allows notifications from your browser. In Windows, that is **Settings → System → Notifications**.
 
 ## Requirements
 

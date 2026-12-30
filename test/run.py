@@ -148,6 +148,21 @@ try:
     say('Third'); idle(); time.sleep(.3); print('home tab',sw.evaluate("id=>chrome.tabs.get(id).then(async t=>[t.active,(await chrome.windows.get(t.windowId)).focused])",tid)); ok('silent when on the tab',J("notes.length")==2)
     J("chrome.storage.local.set({notify:false})"); pan.bring_to_front(); time.sleep(.3); say('Fourth'); idle(); time.sleep(.3); ok('silent when turned off',J("notes.length")==2)
     o.reload(); o.wait_for_timeout(300); off=o.is_checked('#notify'); o.check('#notify'); o.fill('#baseUrl','http://127.0.0.1:8791/v1'); o.click('button[type=submit]'); o.wait_for_timeout(300); ok('setting is shown and saved',not off and J("chrome.storage.local.get('notify')")=={'notify':True})
+    # the translation language is a list, and reaches the model
+    lang=lambda: J("chrome.storage.local.get('language').then(x=>x.language)")
+    def translate():
+      n=len(calls()); J("async()=>{await chrome.storage.session.set({pending:{action:'translate',text:'a kettle',tabId:+new URLSearchParams(location.search).get('tab'),id:crypto.randomUUID()}})}")
+      for _ in range(50):
+        if len(calls())>n: break
+        time.sleep(.1)
+      idle(); return calls()[-1][-1]['content']
+    ok('English by default',o.input_value('#language')=='English' and o.locator('#language option').count()==40); t=translate(); ok('no odd order for English','to English.' in t and 'already' not in t)
+    o.select_option('#language','Arabic'); o.click('button[type=submit]'); o.wait_for_timeout(300); t=translate()
+    ok('chosen language reaches the model',lang()=='Arabic' and 'Translate this to Arabic. If it is already in Arabic, translate it to English.' in t and 'العربية' in o.locator('#language option:checked').inner_text())
+    seen=[]
+    for v in ('Moroccan Darija','french'):
+      J("chrome.storage.local.set({language:'"+v+"'})"); o.reload(); o.wait_for_timeout(300); seen.append(o.input_value('#language'))
+    ok('earlier typed languages are kept',seen==['Moroccan Darija','French']); o.select_option('#language','Arabic')
     o.bring_to_front(); o.screenshot(path='10.png',full_page=True); J("chrome.storage.local.set({notify:false})")
     errs=[e for e in errs if 'ERR_FAILED' not in e] # the requests this test blocked
     print('errors',errs); print('menus/sw ok', sw.evaluate("chrome.runtime.getManifest().name")); c.close()
