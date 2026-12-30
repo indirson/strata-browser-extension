@@ -80,7 +80,7 @@ If a download manager saves PDFs instead of letting the browser open them, open 
 - It cannot see images or read embedded frames. That includes scanned PDFs, and PDFs shown inside another page.
 - A long PDF does not fit in the model's memory at once, so a summary covers only the first part.
 - Some sites ignore automated clicks.
-- Small models may struggle with tasks that take several steps.
+- Small models may struggle with tasks that take several steps. A task ends after 25 steps with what was found so far. Send “continue” to go on.
 
 ## Development
 

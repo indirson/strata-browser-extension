@@ -16,7 +16,7 @@ export const ACT_TOOLS = [
   fn('click', 'Click one element.', { ref }, ['ref']),
   fn('type_text', 'Replace the text of a field.', { ref, text: str('Text to enter'), submit: { type: 'boolean', description: 'Press Enter afterwards' } }, ['ref', 'text']),
   fn('select_option', 'Choose an option of a dropdown list.', { ref, option: str('The option text') }, ['ref', 'option']),
-  fn('scroll', 'Scroll the page.', { direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom'] } }, ['direction']),
+  fn('scroll', 'Scroll the page. Gives the elements you have not seen yet, so do not read the page again after it.', { direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom'] } }, ['direction']),
   fn('navigate', 'Open a web address in the current tab.', { url: str('Full http or https address') }, ['url']),
   fn('open_tab', 'Open a web address in a new tab of the group. It becomes the current tab.', { url: str('Full http or https address') }, ['url']),
   fn('go_back', 'Go back one page.')
@@ -117,10 +117,10 @@ export class Browser {
     const end = p.start + p.text.length;
     return { ...p, shown: `${p.title}\n${p.url}\n\n${p.text}${end < p.total ? `\n\n[Characters ${p.start} to ${end} of ${p.total}. Use read_page with find for the parts about something, or with start ${end} for what comes next.]` : ''}` };
   }
-  async elements(max, find = '') {
-    const p = await this.call('elements', max, find);
+  async elements(max, find = '', fresh = false) {
+    const p = await this.call('elements', max, find, fresh);
     if (p.pdf) return `${p.title}\n${p.url}\n\nThis tab shows a PDF. It has nothing to click. Use read_page to read it.`;
-    return `${p.title}\n${p.url}\nScroll: ${p.scroll}\n\n${p.lines.join('\n') || 'No matching elements.'}${p.more ? `\n[${p.more} more. Use find_elements with "find" to narrow the list.]` : ''}`;
+    return `${p.title}\n${p.url}\nScroll: ${p.scroll}\n\n${p.lines.join('\n') || (fresh ? 'Nothing new appeared.' : 'No matching elements.')}${p.more ? `\n[${p.more} more. Use find_elements with "find" to narrow the list.]` : ''}`;
   }
 
   listSize(share = 1) { return Math.max(30, Math.min(200, Math.floor(this.limit * share / 110))); }
@@ -173,7 +173,17 @@ export class Browser {
       this.tabId = tab.id;
       return `Switched to tab ${tab.id}: "${tab.title}" ${tab.url}`;
     }
-    if (name === 'scroll') { const out = await this.call('scroll', a.direction); if (out?.error) throw new Error(out.error); return 'Scrolled.'; }
+    if (name === 'scroll') {
+      // Pages that load more while scrolling give a few items at a time: go on until there is enough to be worth a step.
+      for (let i = 0; i < 5; i++) {
+        const out = await this.call('scroll', a.direction);
+        if (out?.error) throw new Error(out.error);
+        await new Promise(r => setTimeout(r, 600));
+        this.signal?.throwIfAborted();
+        if (a.direction !== 'down' || await this.call('unseen') >= 20) break;
+      }
+      return `Scrolled. New on the page:\n${await this.elements(this.listSize(0.6), '', true)}`;
+    }
     if (['navigate', 'open_tab', 'go_back'].includes(name)) {
       const tab = await this.tab();
       if (name === 'go_back') {

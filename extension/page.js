@@ -174,13 +174,17 @@
       const focus = main?.innerText || '';
       return answer(tidy(focus.length > 600 ? focus : document.body?.innerText || ''), max, start, find);
     },
-    elements(max, find) {
+    /** Links, buttons and fields, those in the main part of the page first. `fresh` gives only the ones not listed before. */
+    elements(max, find, fresh) {
       if (isPdf) return { title: document.title, url: location.href, pdf: true };
       const query = (find || '').toLowerCase();
       const lines = [];
       let more = 0;
-      for (const el of walk(document)) {
-        if (!el.matches(SELECTOR) || !visible(el)) continue;
+      const main = document.querySelector('main, [role=main]');
+      const all = [...walk(document)].filter(el => el.matches(SELECTOR));
+      if (main) all.sort((a, b) => main.contains(b) - main.contains(a));
+      for (const el of all) {
+        if ((fresh && ids.has(el)) || !visible(el)) continue;
         const d = describe(el);
         if (!d.label && d.kind === 'link') continue;
         if (query && !`${d.kind} ${d.label}`.toLowerCase().includes(query)) continue;
@@ -247,7 +251,13 @@
       if (direction === 'top') scrollTo({ top: 0, behavior: 'instant' });
       else if (direction === 'bottom') scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
       else scrollBy({ top: direction === 'up' ? -step : step, behavior: 'instant' });
-      return { ok: true };
+      return { ok: true, end: innerHeight + scrollY >= document.documentElement.scrollHeight - 2 };
+    },
+    /** How many elements the model has not been told about. */
+    unseen() {
+      let n = 0;
+      for (const el of walk(document)) if (el.matches(SELECTOR) && !ids.has(el) && visible(el)) n++;
+      return n;
     }
   };
 })();

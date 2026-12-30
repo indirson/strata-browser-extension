@@ -3,7 +3,7 @@
     pip install playwright && playwright install chromium
     python test/run.py
 """
-import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 HERE = Path(__file__).resolve().parent
@@ -140,6 +140,14 @@ try:
     J("document.getElementById('new').click()"); say('BLOCKED please','act'); idle(); time.sleep(.6)
     said=lambda: pan.get_by_text('Opening it now.').count()==1 and pan.get_by_text('Opening it now.').is_visible() and pan.locator('#log > .step.bad').count()==1
     live=said(); pan.reload(); pan.wait_for_selector('.dot.on',timeout=15000); time.sleep(.5); ok('text before a failed step stays in view',live and said())
+    # feeds that load while scrolling, repeated reading, and the limit of steps
+    J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/feed'); time.sleep(.4); say('FEED please','act'); idle(); x=[y['content'] for y in calls()[-1] if y['role']=='tool']
+    ok('main part of the page listed before menus',x[0].index('Printer 0 ')<x[0].index('Menu one')); old=set(re.findall(r'Printer \d+ ',x[0])); new=re.findall(r'Printer \d+ ',x[1])
+    ok('scrolling gives only what is new, enough for a step',len(new)>=20 and not old&set(new) and 'Menu one' not in x[1]); ok('the same page is not sent twice',len(x[2])>400 and 'Nothing changed' in x[3])
+    J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/long'); time.sleep(.4); n=len(calls()); say('FOREVER','act'); idle(); reqs=[r['req'] for r in json.load(urllib.request.urlopen('http://127.0.0.1:8791/log')) if r!='disconnected'][n:]
+    ok('an answer when the steps run out',len(reqs)==26 and reqs[-1].get('tool_choice')=='none' and 'No steps are left' in reqs[-1]['messages'][-1]['content'] and 'tool_choice' not in reqs[-2] and 'kettle' in pan.locator('.answer').last.inner_text() and 'Stopped after 25 steps' in pan.locator('.step').last.inner_text())
+    end=str(reqs[-1]['messages']); ok('prices are remembered when a page is dropped','Earlier page content removed' in end and 'Kept from this page' in end and 'lid for 12 EUR' in end)
+    ok('a long task stays inside the window',max(len(json.dumps(r['messages']))+len(json.dumps(r['tools'])) for r in reqs)<32768*.72*3.3*1.3 and all('FOREVER' in str(r['messages']) for r in reqs))
     # help while Strata is closed, and back by itself
     J("document.getElementById('new').click()"); pan.route('**/v1/models',lambda r:r.abort()); pan.reload(); pan.wait_for_selector('.dot.off',timeout=15000); time.sleep(.3)
     pan.screenshot(path='9.png'); ok('help when not connected','App port' in pan.locator('#log').inner_text())
