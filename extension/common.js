@@ -7,6 +7,7 @@ export const DEFAULTS = {
   effort: 'none',
   approval: 'risky',
   language: 'English',
+  notify: true,
   mode: 'read'
 };
 export const getSettings = async () => ({ ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) });

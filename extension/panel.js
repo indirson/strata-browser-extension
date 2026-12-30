@@ -188,6 +188,19 @@ async function retry(at) {
 }
 const STEP = { read_page: 'Read the page', find_elements: 'Looked at the buttons and fields', scroll: 'Scrolled', navigate: 'Opened an address', open_tab: 'Opened a new tab', list_tabs: 'Looked at the tabs', switch_tab: 'Switched tab', go_back: 'Went back', click: 'Clicked', type_text: 'Typed text', select_option: 'Chose an option' };
 
+/** Tell the person when they are on another tab or in another program. It names the site only, and nothing in a private window. */
+const noteId = `strata-${tabId}`;
+async function notify(title, message, stay = false) {
+  try {
+    if (!settings.notify) return;
+    const tab = await chrome.tabs.get(tabId), win = await chrome.windows.get(tab.windowId);
+    if (tab.active && win.focused) return;
+    const where = tab.incognito || !/^https?:/.test(tab.url || '') ? '' : ` (${siteName(tab.url)})`;
+    await chrome.notifications.create(noteId, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/128.png'), title, message: message + where, requireInteraction: stay });
+  } catch (e) { console.warn('No notification:', e.message); }
+}
+const clearNote = () => chrome.notifications.clear(noteId).catch(() => {});
+
 /** A question with buttons. Resolves false when the task is stopped. */
 function card({ title, detail, site, yes = 'Allow', no = "Don't allow", onYes, extra, onExtra }) {
   return new Promise(resolve => {
@@ -199,7 +212,8 @@ function card({ title, detail, site, yes = 'Allow', no = "Don't allow", onYes, e
     const allow = el('button', 'primary', yes), deny = el('button', '', no);
     allow.type = deny.type = 'button';
     const signal = running?.signal;
-    const end = ok => { signal?.removeEventListener('abort', stop); box.remove(); resolve(ok); };
+    const note = notify('Strata needs your approval', 'Open the tab to allow or refuse the next step', true);
+    const end = ok => { note.then(clearNote); signal?.removeEventListener('abort', stop); box.remove(); resolve(ok); };
     const stop = () => end(false);
     signal?.addEventListener('abort', stop);
     allow.onclick = async () => { allow.disabled = deny.disabled = true; end(onYes ? await onYes() : true); };
@@ -287,6 +301,7 @@ async function run(text, { mode = $('mode').value, shown, prepare } = {}) {
   running = new AbortController();
   const { signal } = running;
   setRunning(true);
+  clearNote();
   show(el('div', 'user', shown || text), true).dir = 'auto';
   const start = messages.length;
   let view, waiting;
@@ -336,6 +351,7 @@ async function run(text, { mode = $('mode').value, shown, prepare } = {}) {
       }
       save();
     }
+    notify('Strata is done', 'Open the tab to see the answer');
   } catch (e) {
     const partial = signal.aborted && view?.box.querySelector('.answer')?.textContent;
     if (view && !partial) view.box.remove();
@@ -349,6 +365,7 @@ async function run(text, { mode = $('mode').value, shown, prepare } = {}) {
     if (signal.aborted) show(el('div', 'step', 'Stopped.'));
     else {
       show(el('div', 'error', e.message));
+      notify('Strata ran into a problem', 'Open the tab to see what happened');
       if (messages.length === start + 1) { messages.pop(); if (!shown && !input.value) input.value = text; }
     }
   } finally {
@@ -483,6 +500,7 @@ $('composer').onsubmit = e => {
   else send(text);
 };
 input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!running) $('composer').requestSubmit(); } };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !running) clearNote(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && running) { e.preventDefault(); running.abort(); } });
 input.oninput = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 2}px`; };
 $('new').onclick = () => { showChats(false); startNew(); input.focus(); };

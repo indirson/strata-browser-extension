@@ -15,6 +15,7 @@ This is a separate project. It talks to Strata through its local API and contain
 - **Stay in its own tab group.** The panel shows only on the tab where you opened it.
 - **Save chats** so you can search, reopen and continue them.
 - **Copy an answer or try again** with the buttons below it. Press **Esc** to stop an answer.
+- **Notify you** when it needs approval or is done while you are on another tab. You can turn this off in **Settings**.
 
 ## Requirements
 
@@ -59,6 +60,7 @@ Choose one below the message box:
 - By default, it asks before important steps such as sending, buying, deleting or submitting a form. You can make it ask before every action.
 - It does not read or fill password, card, one-time code or file fields.
 - It does not open addresses on your computer or home network.
+- Notifications name the website only, never page text. In private windows they don't name it either.
 - Saved chats stay in your browser profile, without long page text. Chats in private windows are not saved.
 
 **Know the limits.** Important steps and private fields are recognized mostly by their wording, so some can be missed. A web page can also contain text that tries to mislead the model. Watch it closely on sites where a click can spend money or publish something.

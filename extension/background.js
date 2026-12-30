@@ -37,4 +37,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   openPanel(tab);
   chrome.storage.session.set({ pending: { action: info.menuItemId, text: info.selectionText || '', tabId: tab.id, id: crypto.randomUUID() } });
 });
+// A notification leads back to the tab it is about. Approvals are given there, where the details are shown.
+chrome.notifications.onClicked.addListener(async id => {
+  chrome.notifications.clear(id);
+  const tab = await chrome.tabs.update(Number(id.replace('strata-', '')), { active: true }).catch(() => null);
+  if (tab) await chrome.windows.update(tab.windowId, { focused: true });
+});
 chrome.tabGroups.onRemoved.addListener(group => forgetGroup(group.id));

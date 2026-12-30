@@ -3,10 +3,11 @@ const $ = id => document.getElementById(id);
 const FIELDS = ['baseUrl', 'apiKey', 'effort', 'language'];
 const ALL = ['http://*/*', 'https://*/*'];
 const status = text => { $('status').textContent = text; };
-const read = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, $(f).value.trim()])), approval: document.querySelector('[name=approval]:checked').value, baseUrl: cleanBaseUrl($('baseUrl').value) });
+const read = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, $(f).value.trim()])), notify: $('notify').checked, approval: document.querySelector('[name=approval]:checked').value, baseUrl: cleanBaseUrl($('baseUrl').value) });
 
 const s = await getSettings();
 for (const f of FIELDS) $(f).value = s[f];
+$('notify').checked = s.notify;
 document.querySelector(`[value="${s.approval}"]`).checked = true;
 
 $('form').onsubmit = async e => {

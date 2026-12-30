@@ -25,6 +25,7 @@ A Manifest V3 extension for Brave: a side panel that talks to the model in the l
 - Render replies with `markdown.js`: no `innerHTML`, no images.
 - `sidePanel.open()` must run directly in the click, with nothing awaited before it.
 - Panels belong to one tab. New tabs open in the background so approval cards stay in view.
+- Notifications name the site only, nothing in private windows, and never approve anything themselves.
 - Saved chats leave out long page text and skip private windows.
 
 ## Not tested

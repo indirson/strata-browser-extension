@@ -45,7 +45,7 @@ textarea{width:100%;resize:none;max-height:180px;border:1px solid var(--line);ba
 .options{max-width:580px;margin:0 auto;padding:34px 20px}.options h1{font-size:23px;margin:0 0 20px}
 .options label,.options fieldset{display:block;margin:0 0 20px}.options label>span,.options legend{display:block;font-weight:600;margin-bottom:4px;padding:0}
 .options fieldset{border:0;padding:0}.options fieldset label{margin:0 0 7px;display:flex;gap:8px;align-items:baseline}
-.options input:not([type=radio]),.options label>select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--card)}
+.options input:not([type=radio],[type=checkbox]),.options label>select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--card)}
 .options small{color:var(--soft);display:block;margin-top:4px}
 .options .buttons{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 [hidden]{display:none!important}

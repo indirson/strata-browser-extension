@@ -33,6 +33,7 @@ try:
     pan=c.new_page(); pan.on('pageerror',lambda e:errs.append(str(e))); pan.on('console',lambda m:errs.append(m.text) if m.type=='error' else None)
     tid=sw.evaluate("chrome.tabs.query({url:'http://127.0.0.1:8791/*'}).then(t=>t[0].id)"); pan.goto(f'chrome-extension://{eid}/panel.html?tab={tid}'); pan.wait_for_selector('.dot.on'); pan.wait_for_timeout(300)
     pan.screenshot(path='1.png')
+    pan.evaluate("chrome.storage.local.set({notify:false})") # no real pop-ups while testing
     ok('model listed',pan.locator('#model option').all_text_contents()==['Qwen test'])
     site.bring_to_front(); time.sleep(.5)
     ok('targets page','Shop test' in pan.locator('#target').inner_text())
@@ -134,6 +135,20 @@ try:
     J("document.getElementById('new').click()"); pan.route('**/v1/models',lambda r:r.abort()); pan.reload(); pan.wait_for_selector('.dot.off',timeout=15000); time.sleep(.3)
     pan.screenshot(path='9.png'); ok('help when not connected','App port' in pan.locator('#log').inner_text())
     pan.unroute('**/v1/models'); pan.wait_for_selector('.dot.on',timeout=15000); time.sleep(.3); ok('suggestions once connected','Summarize this page' in pan.locator('#log').inner_text())
+    # notifications: recorded here instead of shown
+    J("(window.notes=[],chrome.notifications.create=async(id,o)=>{notes.push({id,...o});return id},window.cleared=0,chrome.notifications.clear=async()=>{cleared++;return true},0)")
+    J("chrome.storage.local.set({notify:true})"); site.goto('http://127.0.0.1:8791/shop'); pan.bring_to_front(); time.sleep(.5)
+    ask('FORM please','act'); pan.wait_for_selector('.card',timeout=30000,state='attached'); time.sleep(.3); x=J("notes"); print('notes',x)
+    ok('notified for approval',len(x)==1 and 'approval' in x[0]['title'] and x[0]['requireInteraction'] and x[0]['id']==f'strata-{tid}')
+    ok('notification names the site only','127.0.0.1:8791' in x[0]['message'] and not any(w in json.dumps(x) for w in ('Send order','kettle','Shop test','FORM')))
+    k=J("cleared"); J("document.querySelector('.card .primary').click()"); idle(); time.sleep(.3)
+    ok('cleared after approval, then told when done',J("cleared")>k and J("notes.map(n=>n.title)")[1:]==['Strata is done'])
+    say('SLOW two'); time.sleep(.6); pan.keyboard.press('Escape'); idle(); time.sleep(.3); ok('silent when stopped by the person',J("notes.length")==2)
+    sw.evaluate("id=>chrome.tabs.update(id,{active:true}).then(t=>chrome.windows.update(t.windowId,{focused:true}))",tid); time.sleep(.4)
+    say('Third'); idle(); time.sleep(.3); print('home tab',sw.evaluate("id=>chrome.tabs.get(id).then(async t=>[t.active,(await chrome.windows.get(t.windowId)).focused])",tid)); ok('silent when on the tab',J("notes.length")==2)
+    J("chrome.storage.local.set({notify:false})"); pan.bring_to_front(); time.sleep(.3); say('Fourth'); idle(); time.sleep(.3); ok('silent when turned off',J("notes.length")==2)
+    o.reload(); o.wait_for_timeout(300); off=o.is_checked('#notify'); o.check('#notify'); o.fill('#baseUrl','http://127.0.0.1:8791/v1'); o.click('button[type=submit]'); o.wait_for_timeout(300); ok('setting is shown and saved',not off and J("chrome.storage.local.get('notify')")=={'notify':True})
+    o.bring_to_front(); o.screenshot(path='10.png',full_page=True); J("chrome.storage.local.set({notify:false})")
     errs=[e for e in errs if 'ERR_FAILED' not in e] # the requests this test blocked
     print('errors',errs); print('menus/sw ok', sw.evaluate("chrome.runtime.getManifest().name")); c.close()
 finally:
