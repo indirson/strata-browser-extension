@@ -37,7 +37,9 @@ Most people can skip this: the extension finds Strata by itself on its usual por
 4. If you set an API key in Strata, enter it in **API key**.
 5. Click **Test connection**, then **Save**.
 
-Don't use the "Model server port" from Strata's own settings. That one is for Strata's internal use.
+**To check only the port:** in Strata, open **Settings → General → Advanced** and look under **App port**. It says, for example, "Using port 47831 now." Put that number in the address: `http://127.0.0.1:47831/v1`.
+
+Don't use **Model server port** (usually 18500), which is just below it. That one is for Strata's internal use.
 
 ## Page access
 
