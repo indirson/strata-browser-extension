@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
 const log = $('log'), input = $('input');
 const MAX_STEPS = 25;
-let settings, models = [], messages = [], running = null, currentTab = null, key;
+let connectProblem = '', settings, models = [], messages = [], running = null, currentTab = null, key;
 const tabId = Number(new URLSearchParams(location.search).get('tab')); // the tab this panel belongs to
 const me = crypto.randomUUID();
 let chatId = crypto.randomUUID();
@@ -141,6 +141,51 @@ function replyView() {
   };
   return { box, update(out) { last = out; if (!queued) { queued = true; requestAnimationFrame(draw); } }, finish(out) { last = out; draw(); if (!out.content && !out.thinking) box.remove(); } };
 }
+/** The line shown until the first words arrive. A big model can take a while, so count the seconds. */
+function waitingLine() {
+  const node = el('div', 'step', 'Strata is reading…'), time = el('span');
+  time.setAttribute('aria-hidden', 'true'); // a screen reader should not read out every second
+  node.append(time);
+  let since = Date.now();
+  const timer = setInterval(() => {
+    const s = Math.round((Date.now() - since) / 1000);
+    time.textContent = s < 3 ? '' : ` ${s} s${s < 12 ? '' : '. A new or long page takes longest.'}`;
+  }, 1000);
+  return { node, restart() { since = Date.now(); time.textContent = ''; log.append(node); }, end() { clearInterval(timer); node.remove(); } };
+}
+/** Copy under a finished answer. */
+function addActions(box, text) {
+  const row = el('div', 'actions'), copy = el('button', 'quiet', 'Copy');
+  copy.type = 'button';
+  copy.onclick = async () => { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy'), 1500); };
+  row.append(copy);
+  box.append(row);
+}
+/** Try again, on the last answer only. Not after steps on a page: they would be done twice. */
+function offerRetry() {
+  log.querySelectorAll('.again').forEach(b => b.remove());
+  const at = messages.findLastIndex(m => m.role === 'user'), last = messages.at(-1);
+  if (at < 0 || last.role !== 'assistant' || messages.slice(at).some(m => m.tool_calls)) return;
+  if (messages[at].content.includes('[Page text not kept in the history.')) return; // a saved chat no longer has the page
+  const again = el('button', 'quiet again', 'Try again');
+  again.type = 'button';
+  again.onclick = () => retry(at);
+  [...log.querySelectorAll('.actions')].at(-1)?.append(again);
+}
+async function retry(at) {
+  if (running) return;
+  const before = messages, question = before[at];
+  messages = before.slice(0, at);
+  restore();
+  await send(question.shown || question.content, { mode: question.mode || 'chat', shown: question.shown, prepare: () => question.content });
+  if (messages.slice(at).some(m => m.role === 'assistant')) return;
+  // No new answer: keep the earlier one, and what went wrong.
+  const notes = [...log.querySelectorAll('.error,.step')].slice(-1);
+  messages = before;
+  restore();
+  notes.forEach(n => show(n, true));
+  save();
+}
 const STEP = { read_page: 'Read the page', find_elements: 'Looked at the buttons and fields', scroll: 'Scrolled', navigate: 'Opened an address', open_tab: 'Opened a new tab', list_tabs: 'Looked at the tabs', switch_tab: 'Switched tab', go_back: 'Went back', click: 'Clicked', type_text: 'Typed text', select_option: 'Chose an option' };
 
 /** A question with buttons. Resolves false when the task is stopped. */
@@ -192,11 +237,13 @@ function restore() {
   for (const m of messages) {
     if (m.role === 'user') show(el('div', 'user', m.shown || m.content)).dir = 'auto';
     else if (m.role === 'tool') show(el('div', m.failed ? 'step bad' : 'step', m.step));
-    else if (m.content) { const a = el('div', 'answer'); render(a, m.content); show(a); }
+    else if (m.content) { const box = el('div'), a = el('div', 'answer'); render(a, m.content); box.append(a); if (!m.tool_calls) addActions(box, m.content); show(box); }
   }
+  offerRetry();
   log.scrollTop = log.scrollHeight;
 }
 function welcome() {
+  if (!models.length && connectProblem) return connectHelp();
   const box = el('div', 'empty'), ideas = el('div', 'ideas');
   box.append(el('h1', '', 'Ask Strata'), el('p', '', 'Your messages and pages go only to the model on this computer.'));
   for (const [text, go] of [['Summarize this page', summarizePage], ['What are the key facts here?', () => send('What are the key facts on this page?')], ['Help me fill in this form', () => { $('mode').value = 'act'; saveMode(); send('Help me fill in the form on this page. Ask me for anything you need.'); }]]) {
@@ -205,7 +252,21 @@ function welcome() {
   box.append(ideas);
   log.replaceChildren(box);
 }
-function setRunning(on) { $('send').textContent = on ? 'Stop' : 'Send'; $('model').disabled = $('mode').disabled = $('new').disabled = $('chats').disabled = on; }
+/** Shown instead of the suggestions while Strata cannot be used. The panel keeps trying by itself. */
+function connectHelp() {
+  const box = el('div', 'empty'), steps = el('ol');
+  box.append(el('h1', '', 'Connect to Strata'), el('p', '', connectProblem));
+  if (/^(Can't reach|Strata didn't answer)/.test(connectProblem)) {
+    for (const s of ['Open the Strata app and load a model.', 'If it is already open, check its port in Strata: Settings → General → Advanced → App port.', 'If the port is not 47831, enter it under Strata address in this extension\'s settings.']) steps.append(el('li', '', s));
+    box.append(steps);
+  }
+  const open = el('button', '', 'Extension settings');
+  open.type = 'button';
+  open.onclick = () => chrome.runtime.openOptionsPage();
+  box.append(open, el('p', 'note', 'This panel connects by itself when Strata is ready.'));
+  log.replaceChildren(box);
+}
+function setRunning(on) { $('send').title = on ? 'Stop (Esc)' : ''; $('send').textContent = on ? 'Stop' : 'Send'; $('model').disabled = $('mode').disabled = $('new').disabled = $('chats').disabled = on; }
 // The open chat, page text included, lives until Brave closes. A lighter copy goes to the history.
 async function save() {
   await chrome.storage.session.set({ [`chat_${key}`]: { by: me, id: chatId, messages } }).catch(() => {});
@@ -228,20 +289,23 @@ async function run(text, { mode = $('mode').value, shown, prepare } = {}) {
   setRunning(true);
   show(el('div', 'user', shown || text), true).dir = 'auto';
   const start = messages.length;
-  let view;
+  let view, waiting;
   try {
     if (!models.length) await connect();
     if (!models.length) throw new Error(connectProblem);
     const browser = new Browser({ key, tabId, approval: settings.approval, limit: pageLimit(), ask: card, askAccess, signal });
-    messages.push({ role: 'user', content: prepare ? await prepare(browser, text) : await withPage(browser, text, mode), shown: shown || text });
+    messages.push({ role: 'user', content: prepare ? await prepare(browser, text) : await withPage(browser, text, mode), shown: shown || text, mode });
     const tools = mode === 'act' ? ACT_TOOLS : mode === 'read' ? READ_TOOLS : [];
-    const waiting = show(el('div', 'step', 'Strata is reading…'));
+    waiting = waitingLine();
     for (let step = 0; ; step++) {
       if (step === MAX_STEPS) { show(el('div', 'step', `Stopped after ${MAX_STEPS} steps. Send “continue” to go on.`)); break; }
-      log.append(waiting);
+      const stick = atBottom();
+      waiting.restart();
+      if (stick) log.scrollTop = log.scrollHeight;
       view = replyView();
-      const out = await complete(mode, tools, signal, o => { waiting.remove(); view.update(o); }).finally(() => waiting.remove());
+      const out = await complete(mode, tools, signal, o => { waiting.node.remove(); view.update(o); }).finally(() => waiting.node.remove());
       view.finish(out);
+      if (out.content && !out.calls.length) addActions(view.box, out.content);
       view = null;
       if (out.usage?.total_tokens) $('usage').textContent = `${out.usage.total_tokens.toLocaleString()} of ${context().toLocaleString()} tokens`;
       messages.push({ role: 'assistant', content: out.content, ...(out.calls.length ? { tool_calls: out.calls } : {}) });
@@ -281,15 +345,17 @@ async function run(text, { mode = $('mode').value, shown, prepare } = {}) {
       const done = new Set(messages.slice(last).map(m => m.tool_call_id));
       for (const c of messages[last].tool_calls) if (!done.has(c.id)) messages.push({ role: 'tool', tool_call_id: c.id, content: 'Error: the person stopped the task.', step: 'Stopped', failed: true });
     }
-    if (partial) messages.push({ role: 'assistant', content: partial });
+    if (partial) { messages.push({ role: 'assistant', content: partial }); addActions(view.box, partial); }
     if (signal.aborted) show(el('div', 'step', 'Stopped.'));
     else {
       show(el('div', 'error', e.message));
       if (messages.length === start + 1) { messages.pop(); if (!shown && !input.value) input.value = text; }
     }
   } finally {
+    waiting?.end();
     running = null;
     setRunning(false);
+    offerRetry();
     save();
   }
 }
@@ -385,8 +451,8 @@ async function openChat(id) {
 }
 
 /* ---- Connection and controls ---- */
-let connectProblem = '';
 async function connect() {
+  const problem = connectProblem;
   try {
     const found = await connectTo(settings);
     models = found.models;
@@ -399,6 +465,7 @@ async function connect() {
   if (want) pick.value = want;
   pick.title = connectProblem;
   $('dot').className = `dot ${models.length ? 'on' : 'off'}`;
+  if (connectProblem !== problem && !messages.length && log.querySelector('.empty')) welcome();
 }
 async function readTab() {
   currentTab = await chrome.tabs.get(tabId).catch(() => null);
@@ -416,6 +483,7 @@ $('composer').onsubmit = e => {
   else send(text);
 };
 input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!running) $('composer').requestSubmit(); } };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && running) { e.preventDefault(); running.abort(); } });
 input.oninput = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 2}px`; };
 $('new').onclick = () => { showChats(false); startNew(); input.focus(); };
 $('chats').onclick = () => showChats($('history').hidden);
@@ -441,5 +509,6 @@ key = await sessionFor(tabId);
 $('mode').value = settings.mode;
 ({ messages, id: chatId } = (await chrome.storage.session.get(`chat_${key}`))[`chat_${key}`] || { messages: [], id: chatId });
 restore();
+input.focus();
 await Promise.all([connect(), readTab()]);
 takePending();

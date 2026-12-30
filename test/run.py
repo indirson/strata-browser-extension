@@ -111,6 +111,30 @@ try:
     idle(); sent=calls()[n:]
     ok('old page text trimmed',any('Earlier page content removed' in str(m['content']) for m in sent[-1]))
     ok('question kept when trimming',len(sent)==5 and all(any(m['role']=='user' and 'LONG question' in m['content'] for m in r) for r in sent))
+    # answers: copy, try again, seconds while waiting, Esc
+    J("document.getElementById('new').click()"); time.sleep(.3)
+    def say(t,mode='chat'):
+      n=len(calls()); ask(t,mode)
+      for _ in range(50):
+        if len(calls())>n: return
+        time.sleep(.1)
+    say('First'); idle(); say('Second'); idle()
+    ok('copy under each answer, try again under the last',pan.locator('.actions').count()==2 and pan.locator('.again').count()==1 and J("document.querySelector('.again').parentElement===[...document.querySelectorAll('.actions')].at(-1)"))
+    n=len(calls()); J("document.querySelector('.again').click()")
+    for _ in range(50):
+      if len(calls())>n: break
+      time.sleep(.1)
+    idle(); a,b=calls()[-2:]; ok('try again asks the same and adds nothing',a==b and pan.locator('.user').count()==2 and pan.locator('.answer').count()==2)
+    say('SLOW one'); time.sleep(1); pan.keyboard.press('Escape'); idle(); ok('Esc stops','Stopped.' in pan.locator('.step').last.inner_text())
+    ok('try again under the stopped answer',J("document.querySelector('.again')?.closest('.actions').parentElement.textContent.includes('w1')")==True)
+    say('WAIT one'); time.sleep(3.6); t=pan.locator('.step').last.inner_text(); pan.screenshot(path='7.png'); ok('seconds shown while waiting',any(f' {s} s' in t for s in (3,4))); idle(); ok('counter gone after the answer','reading' not in pan.locator('#log').inner_text())
+    say('FORM again','act'); time.sleep(.3); idle(); pan.screenshot(path='8.png')
+    ok('no try again after steps on a page',pan.locator('.again').count()==0)
+    # help while Strata is closed, and back by itself
+    J("document.getElementById('new').click()"); pan.route('**/v1/models',lambda r:r.abort()); pan.reload(); pan.wait_for_selector('.dot.off',timeout=15000); time.sleep(.3)
+    pan.screenshot(path='9.png'); ok('help when not connected','App port' in pan.locator('#log').inner_text())
+    pan.unroute('**/v1/models'); pan.wait_for_selector('.dot.on',timeout=15000); time.sleep(.3); ok('suggestions once connected','Summarize this page' in pan.locator('#log').inner_text())
+    errs=[e for e in errs if 'ERR_FAILED' not in e] # the requests this test blocked
     print('errors',errs); print('menus/sw ok', sw.evaluate("chrome.runtime.getManifest().name")); c.close()
 finally:
   srv.kill()

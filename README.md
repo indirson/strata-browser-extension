@@ -14,6 +14,7 @@ This is a separate project. It talks to Strata through its local API and contain
 - **Act on pages.** It clicks, types, picks from lists, scrolls, and opens addresses and tabs.
 - **Stay in its own tab group.** The panel shows only on the tab where you opened it.
 - **Save chats** so you can search, reopen and continue them.
+- **Copy an answer or try again** with the buttons below it. Press **Esc** to stop an answer.
 
 ## Requirements
 

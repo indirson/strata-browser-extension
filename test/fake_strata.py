@@ -35,6 +35,7 @@ class H(http.server.BaseHTTPRequestHandler):
         import time
         u=[m for m in r['messages'] if m['role']=='user'][-1]['content']
         try:
+            if 'WAIT' in u: time.sleep(4.5)
             if 'SLOW' in u:
                 for i in range(100): e({'content':f'w{i} '}); time.sleep(.1)
             e({'reasoning_content':'Looking at it. '})
