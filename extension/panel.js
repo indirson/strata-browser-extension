@@ -28,24 +28,54 @@ const context = () => models.find(m => m.id === $('model').value)?.context || 16
 const pageLimit = () => Math.max(6000, Math.min(60000, Math.floor(context() * 1.1))); // characters: about a third of the window
 const size = list => Math.ceil(JSON.stringify(list).length / 3.3);
 
-/** Keep the request inside the window: shorten old page content first, then drop the oldest turns. */
+/**
+ * Keep the request inside the window without making Strata read everything again. It can go on only from the end of an
+ * earlier request, so nothing already sent is changed until space runs short. Then a lot is cut at once, and the cuts are
+ * remembered on the messages: old (an out-of-date list of elements), cut (other page text), gone (a whole turn).
+ */
+const LONG = 1500;
+const ONE_CHAT = 3900; // Strata protects a chat of 4,096 tokens or more, and then caches no shorter one after it
+let perToken = 1.3;    // how far size() is below Strata's own count; corrected after every answer
+const isPage = m => m.content?.length > LONG && m.content.includes('<web_content>');
+/** What an old step did and where, without its list. */
+const outcome = text => `<web_content>\n${text.split('\n').filter((l, i) => i === 1 || /^https?:/.test(l)).join('\n').replace(' The page now:', '')}\n</web_content>`;
+const forModel = () => messages.filter(m => !m.gone).map(m => ({
+  role: m.role,
+  content: m.cut ? '[Earlier page content removed to save space. Read the page again if needed.]'
+    : m.old ? outcome(m.content) : m.content,
+  ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}), ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {})
+}));
 function fit(mode, tools) {
-  const list = messages.map(({ role, content, tool_calls, tool_call_id }) => ({ role, content, ...(tool_calls ? { tool_calls } : {}), ...(tool_call_id ? { tool_call_id } : {}) }));
-  const budget = context() * 0.72 - size(tools) - 400;
-  for (let i = 0; i < list.length - 3 && size(list) > budget; i++) {
-    if (list[i].content?.length > 1500 && list[i].content.includes('<web_content>')) list[i].content = '[Earlier page content removed to save space. Read the page again if needed.]';
+  const head = { role: 'system', content: system(mode) };
+  const total = () => size([head, ...forModel(), ...tools]) * perToken;
+  const budget = context() * 0.72;
+  const newest = messages.findLastIndex(m => m.list);
+  if (total() > Math.min(ONE_CHAT, budget)) {
+    const stale = messages.filter((m, i) => m.list && !m.old && !m.gone && i !== newest);
+    const full = total() > budget;
+    for (const m of stale) m.old = true;
+    if (!full && total() > ONE_CHAT * 0.85) for (const m of stale) delete m.old; // too little gained: wait until it is needed
   }
-  while (size(list) > budget) {
-    const next = list.findIndex((m, i) => i > 0 && m.role === 'user');
-    if (next < 0) break;
-    list.splice(0, next);
+  if (total() > budget) {
+    const goal = budget * 0.55;
+    for (let i = 0; i < messages.length - 3 && total() > goal; i++) {
+      const m = messages[i];
+      if (!m.cut && !m.old && !m.gone && i !== newest && isPage(m)) m.cut = true;
+    }
+    while (total() > goal) {
+      const first = messages.findIndex(m => !m.gone);
+      const next = messages.findIndex((m, i) => i > first && m.role === 'user');
+      if (next < 0) break;
+      for (let i = first; i < next; i++) messages[i].gone = true;
+    }
   }
-  return [{ role: 'system', content: system(mode) }, ...list];
+  return [head, ...forModel()];
 }
 
 /** One streamed reply from Strata. */
 async function complete(mode, tools, signal, onUpdate) {
-  const body = { model: $('model').value, messages: fit(mode, tools), stream: true, stream_options: { include_usage: true } };
+  const request = fit(mode, tools);
+  const body = { model: $('model').value, messages: request, stream: true, stream_options: { include_usage: true } };
   if (tools.length) body.tools = tools;
   if (settings.effort) body.reasoning_effort = settings.effort;
   const res = await api(settings, '/chat/completions', { method: 'POST', body: JSON.stringify(body), signal });
@@ -82,6 +112,7 @@ async function complete(mode, tools, signal, onUpdate) {
     while ((end = buffer.indexOf('\n')) >= 0) { take(buffer.slice(0, end).trim()); buffer = buffer.slice(end + 1); }
   }
   take(buffer.trim());
+  if (out.usage?.prompt_tokens) perToken = Math.min(2.5, Math.max(0.8, out.usage.prompt_tokens / size([...request, ...tools])));
   out.calls = out.calls.filter(c => c?.function.name).map(c => ({ ...c, id: c.id || `call_${crypto.randomUUID().slice(0, 8)}` }));
   return out;
 }
@@ -233,7 +264,7 @@ async function run(text, { mode = $('mode').value, shown, prepare } = {}) {
           result = `Error: ${e.message}`;
           stepText = `Not done: ${e.message.split('. ')[0].replace(/\.$/, '')}`;
         }
-        messages.push({ role: 'tool', tool_call_id: call.id, content: result, step: stepText, failed });
+        messages.push({ role: 'tool', tool_call_id: call.id, content: result, step: stepText, failed, ...(!failed && (name === 'find_elements' || result.includes('The page now:\n')) ? { list: true } : {}) });
         show(el('div', failed ? 'step bad' : 'step', stepText));
       }
       save();
@@ -265,7 +296,7 @@ async function withPage(browser, text, mode) {
   const p = await browser.readText().catch(e => { browser.signal.throwIfAborted(); show(el('div', 'step bad', `Page not read: ${e.message.split('. ')[0]}`)); return null; });
   if (!p?.text) return text;
   const page = web(p.shown);
-  if (messages.some(m => m.content?.includes(page))) return text; // the chat already has it
+  if (messages.some(m => !m.cut && !m.gone && m.content?.includes(page))) return text; // the chat already has it
   return `${text}\n\nThe page I have open:\n${page}`;
 }
 const summarizePage = () => send('Summarize this page. Start with the main point, then the key details.', {
