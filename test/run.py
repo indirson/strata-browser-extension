@@ -101,6 +101,16 @@ try:
     long=J("import('./history.js').then(async h=>{await h.saveChat('zz',[{role:'user',content:'q <web_content>'+'x'.repeat(5000)+'</web_content>',shown:'q'}],'s');return JSON.stringify(await h.loadChat('zz')).length})"); ok('page text left out',long<400)
     o=c.new_page(); o.set_viewport_size({'width':800,'height':900}); o.goto(f'chrome-extension://{eid}/options.html'); o.click('#test'); o.wait_for_timeout(500); ok('options test','Connected' in o.inner_text('#status')); 
     o.fill('#baseUrl','http://evil.com'); o.click('button[type=submit]'); ok('remote address refused','must start' in o.inner_text('#status')); o.screenshot(path='5.png')
+    # a question sent with a long page must outlive the page text when space runs out
+    J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/long'); time.sleep(.5)
+    calls=lambda: [x['req']['messages'] for x in json.load(urllib.request.urlopen('http://127.0.0.1:8791/log')) if x!='disconnected']
+    n=len(calls()); ask('LONG question','read')
+    for _ in range(50):
+      if len(calls())>n: break
+      time.sleep(.1)
+    idle(); sent=calls()[n:]
+    ok('old page text trimmed',any('Earlier page content removed' in str(m['content']) for m in sent[-1]))
+    ok('question kept when trimming',len(sent)==5 and all(any(m['role']=='user' and 'LONG question' in m['content'] for m in r) for r in sent))
     print('errors',errs); print('menus/sw ok', sw.evaluate("chrome.runtime.getManifest().name")); c.close()
 finally:
   srv.kill()
