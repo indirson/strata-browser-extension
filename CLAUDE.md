@@ -15,7 +15,9 @@ A Manifest V3 extension for Brave: a side panel that talks to the model in the l
 - Each request has a fixed cost of several seconds on a partly offloaded model. Prefer fewer requests: send the page with the question, and return the new page state with each action.
 - The three reading tools cost 2.7 s per question (measured on Qwen4-35B-A3B Q4). `needsTools()` leaves them out when the whole page is in the message and the group has one tab.
 - Strata reuses its cache only from the end of an earlier request. Changing old messages forces a full re-read, so `fit()` in `panel.js` cuts rarely and a lot at once.
-- While a chat of 4,096 tokens or more is live, Strata 0.2.46 caches no shorter, different chat. `ONE_CHAT` keeps step-by-step tasks below that where possible.
+- While a chat of 4,096 tokens or more is live, engine 0.1.97 (Strata 0.2.46) caches no shorter, different chat, so every follow-up is read again. `ONE_CHAT` keeps step-by-step tasks below that where possible.
+- Engine 0.1.99 (Strata 0.2.47) fixes this for Qwen4-35B-A3B, but only when the prompt plus `max_tokens` is over 4,064 tokens. Measured with a 4,413-token chat live: follow-ups start in 1.1 s without `max_tokens`, 8.8 s with `max_tokens: 12`. So never send a small `max_tokens`. In the source, other models on the shared engine still have the old rule (not tested).
+- The engine updates separately from the Strata app. Check its version on Strata's engine page.
 
 ## Rules to keep
 
