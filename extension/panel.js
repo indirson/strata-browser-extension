@@ -39,9 +39,12 @@ let perToken = 1.3;    // how far size() is below Strata's own count; corrected 
 const isPage = m => m.content?.length > LONG && m.content.includes('<web_content>');
 /** What an old step did and where, without its list. */
 const outcome = text => `<web_content>\n${text.split('\n').filter((l, i) => i === 1 || /^https?:/.test(l)).join('\n').replace(' The page now:', '')}\n</web_content>`;
+/** A message without its long page text. The person's question can be in the same message, so the rest stays. */
+const withoutPage = text => text.replace(/<web_content>[\s\S]*?<\/web_content>/g, block =>
+  block.length > LONG ? '[Earlier page content removed to save space. Read the page again if needed.]' : block);
 const forModel = () => messages.filter(m => !m.gone).map(m => ({
   role: m.role,
-  content: m.cut ? '[Earlier page content removed to save space. Read the page again if needed.]'
+  content: m.cut ? withoutPage(m.content)
     : m.old ? outcome(m.content) : m.content,
   ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}), ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {})
 }));
