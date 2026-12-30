@@ -12,6 +12,8 @@ def plan(msgs,tools):
         for m in after:
             r=re.search(r'(e\d+) [^\n]*"%s'%l,m['content']); 
             if r: return r[1]
+    if not tools: return None
+    if 'BLOCKED' in u: return ('navigate',{'url':'http://192.168.1.1/'}) if not after else None
     if 'LONG' in u: return ('read_page',{}) if len(after)<4 else None # fills the window with page text
     if 'FORM' in u:
         s=[('find_elements',{}),('type_text',lambda:{'ref':ref('Name'),'text':'Amina'}),('type_text',lambda:{'ref':ref('Password'),'text':'x'}),('select_option',lambda:{'ref':ref('Size'),'option':'large'}),('click',lambda:{'ref':ref('Show details')}),('navigate',{'url':'http://192.168.1.1/'}),('click',lambda:{'ref':ref('Send order')})]
@@ -41,6 +43,7 @@ class H(http.server.BaseHTTPRequestHandler):
             e({'reasoning_content':'Looking at it. '})
             p=plan(r['messages'],r.get('tools'))
             if p:
+                if 'BLOCKED' in u: e({'content':'Opening it now.'})
                 a=json.dumps(p[1]); e({'tool_calls':[{'index':0,'id':f'c{len(LOG)}','function':{'name':p[0],'arguments':a[:5]}}]}); e({'tool_calls':[{'index':0,'function':{'arguments':a[5:]}}]}); e({},'tool_calls')
             else:
                 for c in ['**The kettle** costs 40 euros.\n\n','- Holds 1.7 litres\n- Blue <img src=x onerror=alert(1)>\n\n','| A | B |\n|---|---|\n| 1 | 2 |\n\n```js\nlet a=1\n```']: e({'content':c})

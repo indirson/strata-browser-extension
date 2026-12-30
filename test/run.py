@@ -49,6 +49,7 @@ try:
     ask('READ it','read'); idle(); pan.wait_for_timeout(200)
     log=json.load(urllib.request.urlopen('http://127.0.0.1:8791/log')); print('origin',log[0]['origin'])
     tm=[m for m in log[0]['req']['messages'] if m['role']=='user'][0]['content']; ok('page sent with question','40 euros' in tm and '<web_content>' in tm); ok('no thinking by default',log[0]['req'].get('reasoning_effort')=='none')
+    ok('no tools when the whole page is sent','tools' not in log[0]['req'] and 'read_page' not in log[0]['req']['messages'][0]['content'])
     ok('markdown safe',pan.locator('.answer img').count()==0 and pan.locator('.answer table').count()==1 and pan.locator('.answer li').count()==2)
     pan.screenshot(path='2.png')
     ask('FORM please','act'); cards=[]
@@ -85,12 +86,15 @@ try:
     mine=[x for x in g if '8791' in x[0]]; ok('new tabs share the group',len(mine)==3 and len({x[1] for x in mine})==1 and mine[0][1]!=-1)
     ok('follows link to new tab','/new' in tm[3]); ok('reads background tab','40 euros' in tm[1]); ok('outside tab refused','not in the Strata group' in tm[5])
     J=lambda q: pan.evaluate(q)
+    ok('steps in one line',pan.locator('details.steps').last.locator('summary').first.inner_text()=='5 steps' and pan.locator('details.steps').last.evaluate('d=>!d.open') and pan.locator('#log > .step.bad').count()>0)
     J("document.getElementById('new').click()"); ask('READ second chat','read'); idle(); time.sleep(.4)
+    last=json.load(urllib.request.urlopen('http://127.0.0.1:8791/log'))[-1]['req']; ok('tools when the group has more tabs',len(last.get('tools',[]))==3 and 'list_tabs' in last['messages'][0]['content'])
     J("document.getElementById('chats').click()"); time.sleep(.4)
     titles=pan.locator('.chat .open span').all_text_contents(); print(titles); ok('chats listed newest first',titles[0]=='READ second chat' and titles[1]=='FORM please')
     pan.bring_to_front(); pan.screenshot(path='6.png')
     raw=J("chrome.storage.local.get().then(o=>JSON.stringify(o))"); ok('list survives in local storage','chat:' in raw)
     J("document.querySelectorAll('.chat .open')[1].click()"); time.sleep(.4)
+    ok('steps in one line in a saved chat',pan.locator('details.steps summary').count()>0 and 'steps' in pan.locator('details.steps > summary').first.inner_text())
     ok('old chat opens',pan.locator('.user').first.inner_text()=='FORM please' and pan.locator('#composer').is_visible())
     ask('MORE please','chat'); idle(); time.sleep(.4); log=json.load(urllib.request.urlopen('http://127.0.0.1:8791/log'))[-1]['req']['messages']
     ok('old chat continues with its messages',any('TABS now' in str(m['content']) for m in log) and log[-1]['content'].startswith('MORE'))
@@ -126,11 +130,16 @@ try:
       if len(calls())>n: break
       time.sleep(.1)
     idle(); a,b=calls()[-2:]; ok('try again asks the same and adds nothing',a==b and pan.locator('.user').count()==2 and pan.locator('.answer').count()==2)
+    J("document.getElementById('new').click()"); say('LONG again','read'); idle(); ok('tools when the page is cut','tools' in json.load(urllib.request.urlopen('http://127.0.0.1:8791/log'))[-1]['req'])
     say('SLOW one'); time.sleep(1); pan.keyboard.press('Escape'); idle(); ok('Esc stops','Stopped.' in pan.locator('.step').last.inner_text())
     ok('try again under the stopped answer',J("document.querySelector('.again')?.closest('.actions').parentElement.textContent.includes('w1')")==True)
     say('WAIT one'); time.sleep(3.6); t=pan.locator('.step').last.inner_text(); pan.screenshot(path='7.png'); ok('seconds shown while waiting',any(f' {s} s' in t for s in (3,4))); idle(); ok('counter gone after the answer','reading' not in pan.locator('#log').inner_text())
     say('FORM again','act'); time.sleep(.3); idle(); pan.screenshot(path='8.png')
     ok('no try again after steps on a page',pan.locator('.again').count()==0)
+    ok('short token count',J("document.getElementById('usage').textContent")=='4% full' and '1,234' in J("document.getElementById('usage').title"))
+    J("document.getElementById('new').click()"); say('BLOCKED please','act'); idle(); time.sleep(.6)
+    said=lambda: pan.get_by_text('Opening it now.').count()==1 and pan.get_by_text('Opening it now.').is_visible() and pan.locator('#log > .step.bad').count()==1
+    live=said(); pan.reload(); pan.wait_for_selector('.dot.on',timeout=15000); time.sleep(.5); ok('text before a failed step stays in view',live and said())
     # help while Strata is closed, and back by itself
     J("document.getElementById('new').click()"); pan.route('**/v1/models',lambda r:r.abort()); pan.reload(); pan.wait_for_selector('.dot.off',timeout=15000); time.sleep(.3)
     pan.screenshot(path='9.png'); ok('help when not connected','App port' in pan.locator('#log').inner_text())

@@ -8,9 +8,9 @@
 <header>
   <span id="dot" class="dot"></span>
   <select id="model" aria-label="Model"><option>Connecting…</option></select>
-  <button id="new" class="quiet" type="button">New chat</button>
-  <button id="chats" class="quiet" type="button" aria-expanded="false">Chats</button>
-  <button id="settings" class="quiet" type="button">Settings</button>
+  <button id="new" class="quiet icon" type="button" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="chats" class="quiet icon" type="button" title="Saved chats" aria-label="Saved chats" aria-expanded="false"><svg class="closed" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><svg class="opened" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+  <button id="settings" class="quiet icon" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
 </header>
 <main id="log" aria-live="polite"></main>
 <section id="history" hidden>

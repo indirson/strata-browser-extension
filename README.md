@@ -35,7 +35,7 @@ Most people can skip this: the extension finds Strata by itself on its usual por
 
 1. In the Strata app, open **Serving**.
 2. Copy **API base URL on this computer**. It looks like `http://127.0.0.1:47831/v1`, and the number after `127.0.0.1:` is the port.
-3. In the extension's side panel, open **Settings** and paste it into **Strata address**.
+3. In the extension's side panel, open **Settings** (the sliders icon at the top right) and paste it into **Strata address**.
 4. If you set an API key in Strata, enter it in **API key**.
 5. Click **Test connection**, then **Save**.
 

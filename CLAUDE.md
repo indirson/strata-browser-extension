@@ -13,6 +13,7 @@ A Manifest V3 extension for Brave: a side panel that talks to the model in the l
 - `/v1` accepts `chrome-extension://` origins. `/api/*` refuses them on purpose, so the extension cannot read or add chats in the Strata app. Do not work around that.
 - Models report `context_length` in `/v1/models`. `reasoning_effort: "none"` turns thinking off.
 - Each request has a fixed cost of several seconds on a partly offloaded model. Prefer fewer requests: send the page with the question, and return the new page state with each action.
+- The three reading tools cost 2.7 s per question (measured on Qwen4-35B-A3B Q4). `needsTools()` leaves them out when the whole page is in the message and the group has one tab.
 - Strata reuses its cache only from the end of an earlier request. Changing old messages forces a full re-read, so `fit()` in `panel.js` cuts rarely and a lot at once.
 - While a chat of 4,096 tokens or more is live, Strata 0.2.46 caches no shorter, different chat. `ONE_CHAT` keeps step-by-step tasks below that where possible.
 
