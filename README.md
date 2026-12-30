@@ -27,7 +27,17 @@ This is a separate project. It talks to Strata through its local API and contain
 3. Click **Load unpacked** and choose the `extension` folder.
 4. Press **Alt+Shift+S** on any web page.
 
-The extension looks for Strata on ports 47831 and 8791. For another port, change the address in **Settings**. If you set an API key in Strata, enter it there too.
+### Connect to Strata
+
+Most people can skip this: the extension finds Strata by itself on its usual port, 47831 (it also tries 8791). If it can't connect:
+
+1. In the Strata app, open **Serving**.
+2. Copy **API base URL on this computer**. It looks like `http://127.0.0.1:47831/v1`, and the number after `127.0.0.1:` is the port.
+3. In the extension's side panel, open **Settings** and paste it into **Strata address**.
+4. If you set an API key in Strata, enter it in **API key**.
+5. Click **Test connection**, then **Save**.
+
+Don't use the "Model server port" from Strata's own settings. That one is for Strata's internal use.
 
 ## Page access
 
