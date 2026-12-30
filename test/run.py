@@ -1,0 +1,109 @@
+"""End-to-end test: runs the extension in Chromium against a stand-in for Strata.
+
+    pip install playwright && playwright install chromium
+    python test/run.py
+"""
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+HERE = Path(__file__).resolve().parent
+TMP = Path(tempfile.mkdtemp(prefix='strata-test-'))
+EXT = TMP / 'extension'
+shutil.copytree(HERE.parent / 'extension', EXT)
+# The test copy may use every site and open loopback addresses, because Brave's own pop-ups cannot be clicked here.
+manifest = json.loads((EXT / 'manifest.json').read_text())
+manifest['host_permissions'] += ['http://*/*', 'https://*/*']
+(EXT / 'manifest.json').write_text(json.dumps(manifest))
+code = (EXT / 'browser.js').read_text()
+assert '(0|10|127)' in code
+(EXT / 'browser.js').write_text(code.replace('(0|10|127)', '(0|10)'))
+os.chdir(TMP)
+failed = 0
+def ok(n, c):
+    global failed
+    failed += not c
+    print('PASS' if c else 'FAIL', n)
+srv = subprocess.Popen([sys.executable, str(HERE / 'fake_strata.py')]); time.sleep(1)
+try:
+  with sync_playwright() as p:
+    c=p.chromium.launch_persistent_context(str(TMP / 'profile'),channel='chromium',headless=True,args=[f'--disable-extensions-except={EXT}', f'--load-extension={EXT}'],viewport={'width':400,'height':720})
+    sw=c.service_workers[0] if c.service_workers else c.wait_for_event('serviceworker')
+    eid=sw.url.split('/')[2]; errs=[]
+    site=c.pages[0]; site.goto('http://127.0.0.1:8791/shop')
+    pan=c.new_page(); pan.on('pageerror',lambda e:errs.append(str(e))); pan.on('console',lambda m:errs.append(m.text) if m.type=='error' else None)
+    tid=sw.evaluate("chrome.tabs.query({url:'http://127.0.0.1:8791/*'}).then(t=>t[0].id)"); pan.goto(f'chrome-extension://{eid}/panel.html?tab={tid}'); pan.wait_for_selector('.dot.on'); pan.wait_for_timeout(300)
+    pan.screenshot(path='1.png')
+    ok('model listed',pan.locator('#model option').all_text_contents()==['Qwen test'])
+    site.bring_to_front(); time.sleep(.5)
+    ok('targets page','Shop test' in pan.locator('#target').inner_text())
+    pan.evaluate("chrome.storage.local.set({approval:'always'})"); time.sleep(.3)
+    def ask(t,mode):
+      pan.evaluate("([t,m])=>{document.getElementById('mode').value=m;document.getElementById('input').value=t;document.getElementById('composer').requestSubmit()}",[t,mode])
+    def until(js):
+      for _ in range(300):
+        if pan.evaluate(js): return
+        time.sleep(.1)
+      raise SystemExit('timeout '+js)
+    idle=lambda: until("document.getElementById('send').textContent=='Send'")
+    ask('READ it','read'); idle(); pan.wait_for_timeout(200)
+    log=json.load(urllib.request.urlopen('http://127.0.0.1:8791/log')); print('origin',log[0]['origin'])
+    tm=[m for m in log[0]['req']['messages'] if m['role']=='user'][0]['content']; ok('page sent with question','40 euros' in tm and '<web_content>' in tm); ok('no thinking by default',log[0]['req'].get('reasoning_effort')=='none')
+    ok('markdown safe',pan.locator('.answer img').count()==0 and pan.locator('.answer table').count()==1 and pan.locator('.answer li').count()==2)
+    pan.screenshot(path='2.png')
+    ask('FORM please','act'); cards=[]
+    for i in range(20):
+      until("!!document.querySelector('.card')||document.getElementById('send').textContent=='Send'")
+      if not pan.locator('.card').count(): break
+      t=pan.locator('.card').inner_text(); cards.append(t.replace('\n',' / '))
+      if 'Send order' in t:
+        pan.screenshot(path='3.png'); site_state=site.evaluate("[n.value,s.value,b.dataset.c]"); pan.evaluate("document.querySelector('.card .buttons button:last-child').click()")
+      else: pan.evaluate("document.querySelector('.card .primary').click()")
+      time.sleep(.15)
+    idle(); print('cards',cards); print('state',site_state)
+    ok('typed/selected/clicked',site_state==['Amina','Large','1'])
+    ok('declined submit stayed',site.url.endswith('/shop'))
+    st=pan.locator('.step').all_text_contents(); print(st)
+    ok('password refused',any('private field' in x for x in st)); ok('LAN refused',any('home network' in x for x in st))
+    pan.evaluate("document.querySelector('#log').scrollTop=1e6"); pan.screenshot(path='4.png')
+    ask('SLOW','chat'); time.sleep(1); pan.evaluate("document.getElementById('send').click()"); idle(); time.sleep(.6)
+    ok('stop reaches server','disconnected' in json.load(urllib.request.urlopen('http://127.0.0.1:8791/log')))
+    n=pan.locator('.user').count(); pan.reload(); pan.wait_for_selector('.dot.on'); ok('chat restored',pan.locator('.user').count()==n)
+    # right click hand-off
+    pan.evaluate("async()=>{await chrome.storage.session.set({pending:{action:'explain',text:'a kettle',tabId:+new URLSearchParams(location.search).get('tab')}})}"); time.sleep(.5); idle()
+    ok('right-click explain','Explain' in pan.locator('.user').last.inner_text())
+    # risky mode
+    pan.evaluate("chrome.storage.local.set({approval:'risky'})"); time.sleep(.3); pan.evaluate("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/shop'); site.bring_to_front(); time.sleep(.5)
+    ask('FORM please','act'); pan.wait_for_selector('.card',timeout=30000,state='attached'); t=pan.locator('.card').inner_text(); ok('risky mode asks only at submit','Send order' in t)
+    pan.evaluate("document.querySelector('.card .primary').click()"); idle(); ok('submit after yes','/done' in site.url)
+    lt=json.load(urllib.request.urlopen('http://127.0.0.1:8791/log'))[-1]['req']['messages'][-1]['content']; ok('action returns new page','The page now' in lt and '/done' in lt)
+    ask('TABS now','act'); idle(); time.sleep(.3)
+    print(pan.locator('.step').all_text_contents()[-6:])
+    log=json.load(urllib.request.urlopen('http://127.0.0.1:8791/log')); tm=[m['content'] for m in log[-1]['req']['messages'] if m['role']=='tool'][-6:]
+    print([x[:230] for x in tm])
+    g=sw.evaluate("chrome.tabs.query({}).then(t=>t.map(x=>[x.url,x.groupId,x.active]))"); print(g)
+    mine=[x for x in g if '8791' in x[0]]; ok('new tabs share the group',len(mine)==3 and len({x[1] for x in mine})==1 and mine[0][1]!=-1)
+    ok('follows link to new tab','/new' in tm[3]); ok('reads background tab','40 euros' in tm[1]); ok('outside tab refused','not in the Strata group' in tm[5])
+    J=lambda q: pan.evaluate(q)
+    J("document.getElementById('new').click()"); ask('READ second chat','read'); idle(); time.sleep(.4)
+    J("document.getElementById('chats').click()"); time.sleep(.4)
+    titles=pan.locator('.chat .open span').all_text_contents(); print(titles); ok('chats listed newest first',titles[0]=='READ second chat' and titles[1]=='FORM please')
+    pan.bring_to_front(); pan.screenshot(path='6.png')
+    raw=J("chrome.storage.local.get().then(o=>JSON.stringify(o))"); ok('list survives in local storage','chat:' in raw)
+    J("document.querySelectorAll('.chat .open')[1].click()"); time.sleep(.4)
+    ok('old chat opens',pan.locator('.user').first.inner_text()=='FORM please' and pan.locator('#composer').is_visible())
+    ask('MORE please','chat'); idle(); time.sleep(.4); log=json.load(urllib.request.urlopen('http://127.0.0.1:8791/log'))[-1]['req']['messages']
+    ok('old chat continues with its messages',any('TABS now' in str(m['content']) for m in log) and log[-1]['content'].startswith('MORE'))
+    J("chrome.storage.session.clear()"); pan.reload(); pan.wait_for_selector('.dot.on'); time.sleep(.3); J("document.getElementById('chats').click()"); time.sleep(.4)
+    n=pan.locator('.chat').count(); ok('kept after browser session ends, no duplicates',n==len(titles) and pan.locator('.chat .open span').first.inner_text()==titles[1])
+    J("document.querySelector('.chat .quiet').click()"); time.sleep(.4); ok('delete one',pan.locator('.chat').count()==n-1)
+    J("(window.confirm=()=>true,0)")
+    J("(document.getElementById('find').value='second',document.getElementById('find').oninput())"); time.sleep(.3); ok('search',pan.locator('.chat').count()==1)
+    long=J("import('./history.js').then(async h=>{await h.saveChat('zz',[{role:'user',content:'q <web_content>'+'x'.repeat(5000)+'</web_content>',shown:'q'}],'s');return JSON.stringify(await h.loadChat('zz')).length})"); ok('page text left out',long<400)
+    o=c.new_page(); o.set_viewport_size({'width':800,'height':900}); o.goto(f'chrome-extension://{eid}/options.html'); o.click('#test'); o.wait_for_timeout(500); ok('options test','Connected' in o.inner_text('#status')); 
+    o.fill('#baseUrl','http://evil.com'); o.click('button[type=submit]'); ok('remote address refused','must start' in o.inner_text('#status')); o.screenshot(path='5.png')
+    print('errors',errs); print('menus/sw ok', sw.evaluate("chrome.runtime.getManifest().name")); c.close()
+finally:
+  srv.kill()
+  os.chdir(HERE)
+  shutil.rmtree(TMP, ignore_errors=True)
+sys.exit(1 if failed else 0)

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Strata</title><link rel="stylesheet" href="style.css">
+</head>
+<body class="panel">
+<header>
+  <span id="dot" class="dot"></span>
+  <select id="model" aria-label="Model"><option>Connecting…</option></select>
+  <button id="new" class="quiet" type="button">New chat</button>
+  <button id="chats" class="quiet" type="button" aria-expanded="false">Chats</button>
+  <button id="settings" class="quiet" type="button">Settings</button>
+</header>
+<main id="log" aria-live="polite"></main>
+<section id="history" hidden>
+  <input id="find" type="search" placeholder="Search chat titles" aria-label="Search chat titles">
+  <div id="list"></div>
+  <div class="foot"><button id="copy" type="button">Copy this chat</button><button id="clear" type="button">Delete all</button></div>
+</section>
+<form id="composer">
+  <div id="target" class="target"></div>
+  <textarea id="input" rows="2" dir="auto" placeholder="Ask Strata" aria-label="Message"></textarea>
+  <div class="row">
+    <select id="mode" aria-label="Page access">
+      <option value="chat">Chat only</option>
+      <option value="read">Can read page</option>
+      <option value="act">Can act on page</option>
+    </select>
+    <span id="usage" class="usage"></span>
+    <button id="send" class="primary" type="submit">Send</button>
+  </div>
+</form>
+<script type="module" src="panel.js"></script>
+</body></html>

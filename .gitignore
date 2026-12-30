@@ -1,0 +1,6 @@
+__pycache__/
+*.zip
+*.pem
+*.crx
+.DS_Store
+Thumbs.db
