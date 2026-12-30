@@ -1,4 +1,4 @@
-# Strata for Brave
+# Strata Browser Extension
 
 A Manifest V3 extension for Brave: a side panel that talks to the model in the local Strata desktop app. Plain JavaScript modules, no build step, no dependencies. See README.md for features and the file table.
 

@@ -1,4 +1,4 @@
-# Strata for Brave
+# Strata Browser Extension
 
 A side panel for Brave that connects to the model running in your local Strata app. It can chat, read the page you have open, and act on it with your approval.
 
