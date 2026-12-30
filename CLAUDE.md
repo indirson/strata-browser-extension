@@ -1,0 +1,30 @@
+# Strata for Brave
+
+A Manifest V3 extension for Brave: a side panel that talks to the model in the local Strata desktop app. Plain JavaScript modules, no build step, no dependencies. See README.md for features and the file table.
+
+## Commands
+
+- Test: `python test/run.py` (needs `pip install playwright && playwright install chromium`; close Strata first, because ports 47831 and 8791 must be free)
+- Try it: load `extension/` with **Load unpacked** in `brave://extensions`, then use the reload arrow after each edit
+
+## Strata's API
+
+- OpenAI-compatible at `http://127.0.0.1:<port>/v1`. The desktop app was found on port 47831; its server's own default is 8791. `common.js` tries both.
+- `/v1` accepts `chrome-extension://` origins. `/api/*` refuses them on purpose, so the extension cannot read or add chats in the Strata app. Do not work around that.
+- Models report `context_length` in `/v1/models`. `reasoning_effort: "none"` turns thinking off.
+- Each request has a fixed cost of several seconds on a partly offloaded model, and prompt reuse was not seen. Prefer fewer requests over shorter ones: send the page with the question, and return the new page state with each action.
+
+## Rules to keep
+
+- The API key and page text go only to 127.0.0.1 or localhost.
+- Page text is untrusted. Wrap it in `<web_content>` and never put it, or tab titles, in the system prompt.
+- Never read or fill private fields (`secret()` in `page.js`).
+- `RISKY` and `carriesData` in `browser.js` decide what needs approval. Recheck the element after approval, as `checked()` does.
+- Render replies with `markdown.js`: no `innerHTML`, no images.
+- `sidePanel.open()` must run directly in the click, with nothing awaited before it.
+- Panels belong to one tab. New tabs open in the background so approval cards stay in view.
+- Saved chats leave out long page text and skip private windows.
+
+## Not tested
+
+The tests use a stand-in for Strata and grant site access in a test copy. Brave's own permission pop-up and the real side panel were checked by hand in Chromium only.
