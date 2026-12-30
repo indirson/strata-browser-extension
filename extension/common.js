@@ -8,6 +8,7 @@ export const DEFAULTS = {
   approval: 'risky',
   language: 'English',
   notify: true,
+  shortcuts: [], // the person's own prompts: { name, prompt }
   mode: 'read'
 };
 export const getSettings = async () => ({ ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) });

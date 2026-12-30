@@ -172,6 +172,33 @@ try:
     for v in ('Moroccan Darija','french'):
       J("chrome.storage.local.set({language:'"+v+"'})"); o.reload(); o.wait_for_timeout(300); seen.append(o.input_value('#language'))
     ok('earlier typed languages are kept',seen==['Moroccan Darija','French']); o.select_option('#language','Arabic')
+    # the person's own shortcuts
+    ok('no shortcut buttons at first',pan.locator('#shortcuts').is_hidden()); J("document.getElementById('new').click()"); time.sleep(.3); ok('start screen points to shortcuts','Add your own shortcut' in pan.locator('#log').inner_text())
+    save=lambda: (o.click('#form > .buttons button[type=submit]'),o.wait_for_timeout(300))
+    def add(name,prompt): o.click('#add'); r=o.locator('.shortcut').last; r.locator('input').fill(name); r.locator('textarea').fill(prompt)
+    add('Simple',''); save(); ok('a shortcut needs its text','Write what Strata should do' in o.inner_text('#status') and J("chrome.storage.local.get('shortcuts').then(x=>x.shortcuts||[])")==[])
+    o.locator('.shortcut textarea').fill('Explain in simple words.'); add('','Reply politely in French.'); add('',''); add('<b>x</b>','Third'); save()
+    ok('shortcuts are saved',J("chrome.storage.local.get('shortcuts').then(x=>x.shortcuts)")==[{'name':'Simple','prompt':'Explain in simple words.'},{'name':'Reply politely in French','prompt':'Reply politely in French.'},{'name':'<b>x</b>','prompt':'Third'}])
+    chips=pan.locator('#shortcuts button'); ok('shown at once, as plain text',chips.all_text_contents()==['Simple','Reply politely in French','<b>x</b>'] and 'Add your own' not in pan.locator('#log').inner_text())
+    def press(i,typed=''):
+      n=len(calls()); pan.evaluate("([i,t])=>{document.getElementById('input').value=t;document.querySelectorAll('#shortcuts button')[i].click()}",[i,typed])
+      for _ in range(50):
+        if len(calls())>n: break
+        time.sleep(.1)
+      off=chips.first.is_disabled(); idle(); return calls()[-1][-1]['content'],pan.locator('.user').last.inner_text(),off
+    site.goto('http://127.0.0.1:8791/shop'); time.sleep(.4); J("(document.getElementById('mode').value='read',0)"); m,shown,_=press(0); ok('shortcut works on the open page',m.startswith('Explain in simple words.') and '40 euros' in m and shown=='Simple'); pan.screenshot(path='11.png')
+    J("(document.getElementById('mode').value='chat',0)"); m,shown,off=press(1,'WAIT, I am late'); ok('shortcut takes what was typed, and waits its turn',m=='Reply politely in French.\n\nWAIT, I am late' and shown=='Reply politely in French: WAIT, I am late' and off and pan.input_value('#input')=='' and chips.first.is_enabled())
+    J("chrome.storage.session.set({pending:{action:'ask',text:'a red teapot',tabId:"+str(tid)+",id:'q1'}})"); time.sleep(.5); m,shown,_=press(0); ok('shortcut works on chosen text','a red teapot' in m and '<web_content>' in m and m.startswith('Explain in simple words.') and 'Simple' in shown)
+    o.reload(); o.wait_for_timeout(300); ok('shortcuts are listed again',o.locator('.shortcut').count()==3); o.locator('.shortcut button').last.click(); save(); time.sleep(.2); ok('a shortcut can be removed',chips.count()==2)
+    ok('the keys are shown','Shift+S' in o.inner_text('#keys') or 'No keys' in o.inner_text('#keys')); print('keys',o.inner_text('#keys'))
+    # search inside saved chats
+    J("import('./history.js').then(h=>h.saveChat('s1',[{role:'user',content:'Dinner?'},{role:'assistant',content:'Try the Saffron <i>risotto</i> with peas. '+'More text here. '.repeat(20)},{role:'tool',content:'hiddenword'},{role:'user',content:'pagesecret',shown:'Thanks'}],'food.example'))"); time.sleep(.3)
+    J("document.getElementById('chats').click()"); time.sleep(.3)
+    def find(q): J("(document.getElementById('find').value="+json.dumps(q)+",document.getElementById('find').oninput())"); time.sleep(.35); return pan.locator('.chat .open span').all_text_contents()
+    ok('search finds words in an answer',find('saffron  <I>RIS')==['Dinner?'] and pan.locator('.match mark').inner_text()=='Saffron <i>ris' and pan.locator('.match i').count()==0); pan.screenshot(path='12.png')
+    ok('search leaves out page text and tool results',find('hiddenword')==[] and find('pagesecret')==[] and pan.locator('#list').inner_text()=='No chat matches.')
+    ok('title and site still found',find('food.example')==['Dinner?'] and find('dinner')==['Dinner?'] and pan.locator('.match').count()==0)
+    find('saffron'); J("document.querySelector('.chat .open').click()"); time.sleep(.4); ok('a found chat opens','Saffron' in pan.locator('.answer').first.inner_text())
     o.bring_to_front(); o.screenshot(path='10.png',full_page=True); J("chrome.storage.local.set({notify:false})")
     errs=[e for e in errs if 'ERR_FAILED' not in e] # the requests this test blocked
     print('errors',errs); print('menus/sw ok', sw.evaluate("chrome.runtime.getManifest().name")); c.close()

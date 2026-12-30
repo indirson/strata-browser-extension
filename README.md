@@ -13,7 +13,8 @@ This is a separate project. It talks to Strata through its local API and contain
 - **Right-click selected text** to ask about, explain, summarize, translate or improve it.
 - **Act on pages.** It clicks, types, picks from lists, scrolls, and opens addresses and tabs.
 - **Stay in its own tab group.** The panel shows only on the tab where you opened it.
-- **Save chats** so you can search, reopen and continue them.
+- **Add your own shortcuts** in **Settings**. Each saved prompt becomes a button above the message box.
+- **Save chats** so you can search what was said in them, reopen and continue them.
 - **Copy an answer or try again** with the buttons below it. Press **Esc** to stop an answer.
 - **Notify you** when it needs approval or is done while you are on another tab. You can turn this off in **Settings**. If nothing appears, check that your computer allows notifications from your browser. In Windows, that is **Settings → System → Notifications**.
 
@@ -27,7 +28,7 @@ This is a separate project. It talks to Strata through its local API and contain
 1. Download this repository (**Code → Download ZIP**) and unzip it.
 2. Open `brave://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder.
-4. Press **Alt+Shift+S** on any web page.
+4. Press **Alt+Shift+S** on any web page, or click the extension's icon. You can change the keys in the extension's settings.
 
 ### Connect to Strata
 

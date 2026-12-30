@@ -2,7 +2,7 @@ import { api, connectTo, getSettings } from './common.js';
 import { ACT_TOOLS, Browser, READ_TOOLS, siteName } from './browser.js';
 import { render } from './markdown.js';
 import { groupTabs, sessionFor } from './session.js';
-import { asText, deleteChats, listChats, loadChat, saveChat } from './history.js';
+import { asText, chatTexts, deleteChats, listChats, loadChat, saveChat } from './history.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
@@ -288,6 +288,12 @@ function welcome() {
   for (const [text, go] of [['Summarize this page', summarizePage], ['What are the key facts here?', () => send('What are the key facts on this page?')], ['Help me fill in this form', () => { $('mode').value = 'act'; saveMode(); send('Help me fill in the form on this page. Ask me for anything you need.'); }]]) {
     const b = el('button', '', text); b.type = 'button'; b.onclick = go; ideas.append(b);
   }
+  if (!settings.shortcuts.length) {
+    const own = el('button', 'quiet', 'Add your own shortcut');
+    own.type = 'button';
+    own.onclick = () => chrome.runtime.openOptionsPage();
+    ideas.append(own);
+  }
   box.append(ideas);
   log.replaceChildren(box);
 }
@@ -305,7 +311,7 @@ function connectHelp() {
   box.append(open, el('p', 'note', 'This panel connects by itself when Strata is ready.'));
   log.replaceChildren(box);
 }
-function setRunning(on) { $('send').title = on ? 'Stop (Esc)' : ''; $('send').textContent = on ? 'Stop' : 'Send'; $('model').disabled = $('mode').disabled = $('new').disabled = $('chats').disabled = on; }
+function setRunning(on) { $('send').title = on ? 'Stop (Esc)' : ''; $('send').textContent = on ? 'Stop' : 'Send'; $('model').disabled = $('mode').disabled = $('new').disabled = $('chats').disabled = on; for (const b of $('shortcuts').children) b.disabled = on; }
 // The open chat, page text included, lives until Brave closes. A lighter copy goes to the history.
 async function save() {
   await chrome.storage.session.set({ [`chat_${key}`]: { by: me, id: chatId, messages } }).catch(() => {});
@@ -459,17 +465,31 @@ function showChats(on) {
   $('chats').title = on ? 'Back to the chat' : 'Saved chats';
   $('chats').setAttribute('aria-label', $('chats').title);
   $('chats').setAttribute('aria-expanded', on);
+  texts = null;
   if (on) { $('find').value = ''; $('copy').disabled = !messages.length; drawChats(); $('find').focus(); }
 }
+let texts = null, drawing = 0; // what the chats say, read once while the list is open
+/** The words around a match, with the match marked. */
+function excerpt(text, at, length) {
+  const node = el('small', 'match'), from = Math.max(0, at - 30);
+  node.dir = 'auto';
+  node.append((from ? '…' : '') + text.slice(from, at), el('mark', '', text.slice(at, at + length)), text.slice(at + length, at + length + 90));
+  return node;
+}
 async function drawChats() {
-  const query = $('find').value.trim().toLowerCase(), all = await listChats();
-  const found = all.filter(c => `${c.title} ${c.site}`.toLowerCase().includes(query));
+  const turn = ++drawing, query = $('find').value.trim().replace(/\s+/g, ' ').toLowerCase(), all = await listChats();
+  if (query) texts ||= await chatTexts(all.map(c => c.id));
+  if (turn !== drawing) return; // the person typed on
+  const where = c => query && !c.title.toLowerCase().includes(query) ? (texts.get(c.id) || '').toLowerCase().indexOf(query) : -1;
+  const found = all.filter(c => `${c.title} ${c.site}`.toLowerCase().includes(query) || where(c) >= 0);
   $('clear').disabled = !all.length;
   $('list').replaceChildren(...(found.length ? found.map(c => {
     const row = el('div', c.id === chatId ? 'chat now' : 'chat'), open = el('button', 'open'), drop = el('button', 'quiet', 'Delete');
     open.type = drop.type = 'button';
     const title = el('span', '', c.title); title.dir = 'auto';
     open.append(title, el('small', '', [c.site, new Date(c.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(' · ')));
+    const at = where(c);
+    if (at >= 0) open.append(excerpt(texts.get(c.id), at, query.length));
     open.onclick = () => openChat(c.id);
     drop.setAttribute('aria-label', `Delete ${c.title}`);
     drop.onclick = () => removeChats([c.id]);
@@ -534,12 +554,28 @@ const saveMode = () => { chrome.storage.local.set({ mode: $('mode').value }); re
 $('composer').onsubmit = e => {
   e.preventDefault();
   if (running) return running.abort();
-  const text = input.value;
-  if (!text.trim()) return;
-  input.value = ''; input.style.height = '';
-  if (selection) { const quote = selection; selection = ''; readTab(); send(`${text}\n\n${web(quote)}`, { mode: 'chat', shown: `${text}\n\n“${quote.slice(0, 140)}${quote.length > 140 ? '…' : ''}”` }); }
-  else send(text);
+  if (input.value.trim()) submit(input.value);
 };
+function submit(text, shown = text) {
+  input.value = ''; input.style.height = '';
+  if (selection) { const quote = selection; selection = ''; readTab(); send(`${text}\n\n${web(quote)}`, { mode: 'chat', shown: `${shown}\n\n“${quote.slice(0, 140)}${quote.length > 140 ? '…' : ''}”` }); }
+  else send(text, { shown });
+}
+/** The person's own shortcuts. One click sends the prompt, with anything already typed below it. */
+function drawShortcuts() {
+  $('shortcuts').replaceChildren(...settings.shortcuts.map(({ name, prompt }) => {
+    const b = el('button', '', name);
+    b.type = 'button'; b.title = prompt; b.dir = 'auto'; b.disabled = !!running;
+    b.onclick = () => {
+      if (running) return;
+      const typed = input.value.trim();
+      submit(typed ? `${prompt}\n\n${typed}` : prompt, typed ? `${name}: ${typed}` : name);
+      input.focus();
+    };
+    return b;
+  }));
+  $('shortcuts').hidden = !settings.shortcuts.length;
+}
 input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!running) $('composer').requestSubmit(); } };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !running) clearNote(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && running) { e.preventDefault(); running.abort(); } });
@@ -558,14 +594,15 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'session' && changes.pending?.newValue) takePending();
   const chat = area === 'session' && changes[`chat_${key}`]?.newValue;
   if (chat && chat.by !== me && !running) { messages = chat.messages; chatId = chat.id; restore(); }
-  if (area === 'local' && changes.chats && !$('history').hidden) drawChats();
-  if (area === 'local') { settings = await getSettings(); if (changes.baseUrl || changes.apiKey) connect(); }
+  if (area === 'local' && changes.chats && !$('history').hidden) { texts = null; drawChats(); }
+  if (area === 'local') { settings = await getSettings(); if (changes.shortcuts) { drawShortcuts(); if (!messages.length && log.querySelector('.empty')) welcome(); } if (changes.baseUrl || changes.apiKey) connect(); }
 });
 setInterval(() => { if (!models.length && !running && document.visibilityState === 'visible') connect(); }, 5000);
 
 settings = await getSettings();
 key = await sessionFor(tabId);
 $('mode').value = settings.mode;
+drawShortcuts();
 ({ messages, id: chatId } = (await chrome.storage.session.get(`chat_${key}`))[`chat_${key}`] || { messages: [], id: chatId });
 restore();
 input.focus();

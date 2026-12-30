@@ -18,6 +18,12 @@ export const saveChat = (id, messages, site) => locked(async () => {
   if (dropped.length) await chrome.storage.local.remove(dropped.map(c => `chat:${c.id}`));
 });
 export const loadChat = async id => (await chrome.storage.local.get(`chat:${id}`))[`chat:${id}`] || null;
+/** The words of each chat, to search in: what the person saw, not the page text sent along. */
+export const chatTexts = async ids => {
+  const saved = await chrome.storage.local.get(ids.map(id => `chat:${id}`));
+  return new Map(ids.map(id => [id, (saved[`chat:${id}`] || []).filter(m => m.role === 'user' || m.role === 'assistant')
+    .map(m => m.shown || m.content || '').join(' ').replace(/\s+/g, ' ')]));
+};
 export const deleteChats = ids => locked(async () => {
   await chrome.storage.local.set({ chats: (await read()).filter(c => !ids.includes(c.id)) });
   await chrome.storage.local.remove(ids.map(id => `chat:${id}`));
