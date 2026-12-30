@@ -19,10 +19,18 @@ A Manifest V3 extension for Brave: a side panel that talks to the model in the l
 - Engine 0.1.99 (Strata 0.2.47) fixes this for Qwen4-35B-A3B, but only when the prompt plus `max_tokens` is over 4,064 tokens. Measured with a 4,413-token chat live: follow-ups start in 1.1 s without `max_tokens`, 8.8 s with `max_tokens: 12`. So never send a small `max_tokens`. In the source, other models on the shared engine still have the old rule (not tested).
 - The engine updates separately from the Strata app. Check its version on Strata's engine page.
 
+## PDFs
+
+- The text comes from the browser's own PDF viewer, by messages (`initialize`, `selectAll`, `getSelectedText`) to a frame in a closed shadow root. This is not a documented API: check it first if PDFs stop working. It works in Brave 159 and Chromium 161.
+- The viewer gives no text for `file:` addresses. `savedPdf()` opens a copy out of sight in the panel instead.
+- The viewer reverses the letters of most Arabic and Hebrew words. `logical()` corrects them.
+- `--disable-extensions-except` switches the viewer off, so the PDF tests use a second browser. Test addresses must not end in `.pdf`: download managers catch those.
+
 ## Rules to keep
 
 - The API key and page text go only to 127.0.0.1 or localhost.
 - Page text is untrusted. Wrap it in `<web_content>` and never put it, or tab titles, in the system prompt.
+- Of the files on this computer, read only a PDF that is open in the tab (`readable()` in `browser.js`).
 - Never read or fill private fields (`secret()` in `page.js`).
 - `RISKY` and `carriesData` in `browser.js` decide what needs approval. Recheck the element after approval, as `checked()` does.
 - Render replies with `markdown.js`: no `innerHTML`, no images.

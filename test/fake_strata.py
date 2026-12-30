@@ -21,6 +21,7 @@ def plan(msgs,tools):
     if 'TABS' in u:
         s=[('open_tab',{'url':'http://127.0.0.1:8791/two'}),('read_page',{}),('find_elements',{}),('click',lambda:{'ref':ref('New tab link')}),('list_tabs',{}),('switch_tab',{'tab':1})]
         if len(after)<len(s): n,a=s[len(after)]; return n,(a() if callable(a) else a)
+    if 'FINDPDF' in u: return ('read_page',{'find':'the warranty number'}) if not after else None
     if 'READ' in u and not after: return 'read_page',{}
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.0'
@@ -29,6 +30,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
         if s.path=='/log': return s.out(json.dumps(LOG),'application/json')
         if s.path=='/v1/models': return s.out(json.dumps({'object':'list','data':[{'id':'qwen','meta':{'label':'Qwen test'},'context_length':32768},{'id':'x','alias_of':'qwen'}]}),'application/json')
+        if s.path.startswith('/papers/'): # made by run.py; no .pdf in the address, so download managers leave it alone
+            b=open(s.path[8:].split('?')[0]+'.pdf','rb').read(); s.send_response(200); s.send_header('content-type','application/pdf'); s.end_headers(); s.wfile.write(b); return
         s.out('<title>Done</title>Order done' if s.path.startswith('/done') else LONG_PAGE if s.path=='/long' else PAGE)
     def do_POST(s):
         r=json.loads(s.rfile.read(int(s.headers['content-length']))); LOG.append({'origin':s.headers.get('origin'),'req':r})

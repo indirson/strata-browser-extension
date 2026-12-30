@@ -1,5 +1,5 @@
 import { api, connectTo, getSettings } from './common.js';
-import { ACT_TOOLS, Browser, READ_TOOLS, siteName } from './browser.js';
+import { ACT_TOOLS, Browser, readable, READ_TOOLS, siteName } from './browser.js';
 import { render } from './markdown.js';
 import { groupTabs, sessionFor } from './session.js';
 import { asText, chatTexts, deleteChats, listChats, loadChat, saveChat } from './history.js';
@@ -255,7 +255,7 @@ function card({ title, detail, site, yes = 'Allow', no = "Don't allow", onYes, e
 }
 const askAccess = (pattern, host) => card({
   title: `Let Strata use ${host}?`, site: 'Brave shows a pop-up next. Choose Allow there.',
-  extra: 'All sites', yes: 'Only this site', no: 'Not now',
+  ...(pattern.startsWith('file:') ? { yes: 'Allow' } : { extra: 'All sites', yes: 'Only this site' }), no: 'Not now',
   onExtra: () => requestAccess(['http://*/*', 'https://*/*']),
   onYes: () => requestAccess([pattern])
 });
@@ -423,8 +423,8 @@ function showUsage(tokens) {
 const needsTools = async () => !messages.at(-1).whole || messages.some(m => m.tool_calls) || (await groupTabs(key, tabId)).length > 1;
 /** Send the open page with the question. Asking the model to fetch it would cost a second request. */
 async function withPage(browser, text, mode) {
-  if (mode !== 'read' || !/^https?:/.test(currentTab?.url || '')) return { content: text };
-  const p = await browser.readText().catch(e => { browser.signal.throwIfAborted(); show(el('div', 'step bad', `Page not read: ${e.message.split('. ')[0]}`)); return null; });
+  if (mode !== 'read' || !readable(currentTab?.url)) return { content: text };
+  const p = await browser.readText().catch(e => { browser.signal.throwIfAborted(); show(el('div', 'step bad', `Page not read: ${e.message.replace(/ Do not try again\.$/, '').split('. ')[0]}`)); return null; });
   if (!p?.text) return { content: text };
   const whole = p.text.length >= p.total;
   const page = web(p.shown);

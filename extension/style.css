@@ -65,3 +65,4 @@ header .icon{display:flex;padding:6px}.icon svg{width:18px;height:18px;fill:none
 button:disabled{opacity:.5;cursor:default}
 .chat .match{display:block;overflow-wrap:anywhere}.match mark{background:none;color:var(--accent);font-weight:600}
 .shortcut{display:grid;grid-template-columns:1fr auto;gap:6px;margin-bottom:14px}.shortcut textarea{grid-column:1/-1;resize:vertical}
+.unseen{position:fixed;left:-2000px;width:800px;height:600px;border:0}

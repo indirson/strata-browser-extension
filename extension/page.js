@@ -1,4 +1,4 @@
-// Runs inside the web page, isolated from the page's own scripts.
+// Runs inside the web page, isolated from the page's own scripts. The panel also loads it, to read PDFs saved on this computer.
 (() => {
   if (globalThis.__strata) return;
   const refs = new Map();
@@ -90,22 +90,92 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  /* ---- PDFs ---- */
+  const isPdf = document.contentType === 'application/pdf';
+  const VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai'; // the browser's own PDF viewer
+  let pdf;
+  /** Ask the viewer for the whole text. It can only give selected text, so the PDF stays highlighted until it is clicked. */
+  const pdfText = getDocument => new Promise((resolve, reject) => {
+    const say = type => {
+      const body = getDocument()?.body;
+      const frame = body && (chrome.dom.openOrClosedShadowRoot(body)?.querySelector('iframe,embed') || body.querySelector('embed'));
+      if (frame?.postMessage) frame.postMessage({ type }); else frame?.contentWindow?.postMessage({ type }, VIEWER);
+    };
+    const end = (done, value) => { clearInterval(hello); clearTimeout(limit); removeEventListener('message', hear); done(value); };
+    let loaded = false, tries = 0;
+    const select = () => { tries++; say('selectAll'); setTimeout(say, 150, 'getSelectedText'); };
+    const hear = ({ origin, data }) => {
+      if (origin !== VIEWER) return;
+      if (data?.type === 'passwordPrompted') end(reject, new Error('This PDF needs a password. Enter it in the tab, then ask again'));
+      if (data?.type === 'documentLoaded' && !loaded) { loaded = true; clearInterval(hello); select(); }
+      if (data?.type === 'getSelectedTextReply') {
+        if (data.selectedText || tries === 3) end(resolve, data.selectedText || ''); else setTimeout(select, 500);
+      }
+    };
+    const hello = setInterval(say, 300, 'initialize');
+    const limit = setTimeout(end, 20000, reject, new Error('The PDF did not finish opening'));
+    addEventListener('message', hear);
+    say('initialize');
+  }).then(t => tidy(logical(t.replace(/[\u0002\ufffe]\s*/g, '')))); // those two mark a word split at the end of a line
+
+  const RTL = '\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc';
+  const count = (text, re) => (text.match(re) || []).length;
+  /**
+   * The viewer can give the letters of Arabic and Hebrew words in reverse, and not always in every word. Letters that only
+   * end a word, and the Arabic article, show which way a word is. Other words follow the rest of the text.
+   */
+  function logical(text) {
+    const rtl = new RegExp(`[${RTL}]+`, 'g');
+    if (!rtl.test(text)) return text;
+    text = text.replace(/[\ufb1d-\ufdff\ufe70-\ufefc]+/g, s => s.normalize('NFKC'));
+    const sign = w => /^[ةىךםןףץ]./.test(w) - /.[ةىךםןףץ]$/.test(w) + /..لا$/.test(w) - /^ال../.test(w);
+    if (text.match(rtl).reduce((sum, w) => sum + Math.sign(sign(w)), 0) <= 0) return text;
+    const turn = w => sign(w) < 0 ? w : [...w].reverse().join('');
+    const several = new RegExp(`[${RTL}]+(?: +[${RTL}]+)*`, 'g');
+    return text.split('\n').map(line => (line.match(rtl) || []).join('').length > count(line, /[A-Za-zÀ-ɏ]/g)
+      ? line.replace(rtl, turn)
+      : line.replace(several, run => run.split(/ +/).map(turn).reverse().join(' '))).join('\n'); // inside other text the words are in reverse too
+  }
+
+  /** Without empty lines and repeated long ones. */
+  function tidy(text) {
+    const seen = new Set();
+    return text.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(l => {
+      if (!l) return false;
+      if (l.length < 30) return true; // short values may repeat for good reason, as in tables
+      if (seen.has(l)) return false;
+      seen.add(l);
+      return true;
+    }).join('\n');
+  }
+  /** The parts of a long text that hold the most of these words, rare words first, in the order of the page. */
+  function passages(full, find, max) {
+    const PART = 600, parts = [];
+    for (let i = 0; i < full.length; i += PART) parts.push({ at: i, text: full.slice(i, i + PART), low: full.slice(Math.max(0, i - 40), i + PART + 40).toLowerCase(), score: 0 });
+    const words = new Set(find.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter(w => w.length > 2 || /\d/.test(w)));
+    for (const w of words) {
+      const hits = parts.filter(p => p.low.includes(w));
+      for (const p of hits) p.score += Math.log(1 + parts.length / hits.length);
+    }
+    return parts.filter(p => p.score).sort((a, b) => b.score - a.score || a.at - b.at).slice(0, Math.max(1, Math.floor(max / (PART + 30))))
+      .sort((a, b) => a.at - b.at).map(p => `[From character ${p.at}]\n${p.text}`).join('\n\n');
+  }
+  const answer = (full, max, start, find, pdf = false, title = document.title, url = location.href) => ({
+    title: title || decodeURIComponent(new URL(url).pathname.split('/').pop()), url, pdf, start, total: full.length,
+    ...(find ? { found: passages(full, find, max) } : { text: full.slice(start, start + max) })
+  });
+
   globalThis.__strata = {
-    /** The page's text without empty lines and repeated long ones. `start` continues a long page. */
-    text(max, start = 0) {
+    pdfText, answer,
+    /** The page's or PDF's text. `start` continues a long one, `find` gives the parts with those words. */
+    text(max, start = 0, find = '') {
+      if (isPdf) return (pdf ||= pdfText(() => document)).then(t => answer(t, max, start, find, true), e => { pdf = null; return { error: e.message }; });
       const main = document.querySelector('main, [role=main], article');
       const focus = main?.innerText || '';
-      const seen = new Set();
-      const full = (focus.length > 600 ? focus : document.body?.innerText || '').split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(l => {
-        if (!l) return false;
-        if (l.length < 30) return true; // short values may repeat for good reason, as in tables
-        if (seen.has(l)) return false;
-        seen.add(l);
-        return true;
-      }).join('\n');
-      return { title: document.title, url: location.href, text: full.slice(start, start + max), start, total: full.length };
+      return answer(tidy(focus.length > 600 ? focus : document.body?.innerText || ''), max, start, find);
     },
     elements(max, find) {
+      if (isPdf) return { title: document.title, url: location.href, pdf: true };
       const query = (find || '').toLowerCase();
       const lines = [];
       let more = 0;
@@ -172,6 +242,7 @@
       return { ok: true };
     },
     scroll(direction) {
+      if (isPdf) return { error: 'A PDF cannot be scrolled from here. Use read_page with start or find.' };
       const step = innerHeight * 0.85;
       if (direction === 'top') scrollTo({ top: 0, behavior: 'instant' });
       else if (direction === 'bottom') scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });

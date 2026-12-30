@@ -69,7 +69,7 @@ const LOCAL = ['http://127.0.0.1/*', 'http://localhost/*'];
 async function sites() {
   const { origins = [] } = await chrome.permissions.getAll();
   const list = origins.filter(o => !LOCAL.includes(o));
-  $('sites').textContent = ALL.every(o => list.includes(o)) ? 'All sites' : list.map(o => o.replace(/^\w+:\/\/|\/\*$/g, '')).join(', ') || 'No sites yet';
+  $('sites').textContent = ALL.every(o => list.includes(o)) ? 'All sites' : list.map(o => o.startsWith('file:') ? 'PDFs on this computer' : o.replace(/^\w+:\/\/|\/\*$/g, '')).join(', ') || 'No sites yet';
   return list;
 }
 $('all').onclick = async () => { await chrome.permissions.request({ origins: ALL }); sites(); };

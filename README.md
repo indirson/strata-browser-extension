@@ -10,6 +10,7 @@ This is a separate project. It talks to Strata through its local API and contain
 
 - **Chat** with the model loaded in Strata, with a stop button and a token count.
 - **Read pages.** Ask about the open page, or summarize it in one click.
+- **Read PDFs** open in the browser, the same way as pages. In a long one, Strata searches for the parts it needs.
 - **Right-click selected text** to ask about, explain, summarize, translate or improve it.
 - **Act on pages.** It clicks, types, picks from lists, scrolls, and opens addresses and tabs.
 - **Stay in its own tab group.** The panel shows only on the tab where you opened it.
@@ -54,6 +55,14 @@ Choose one below the message box:
 | Can read page | Read the open page and other tabs in its group |
 | Can act on page | Also click, type and open pages |
 
+### PDFs
+
+Open a PDF in the browser, open the panel and ask. The PDF turns blue while Strata reads it, because the browser gives out only selected text. Click the PDF to clear that.
+
+For PDFs saved on your computer, first open `brave://extensions`, click **Details** on this extension and turn on **Allow access to file URLs**. Strata reads only the PDF you have open, and no other kind of file.
+
+If a download manager saves PDFs instead of letting the browser open them, open the saved file in the browser, or take PDF off the download manager's list of file types.
+
 ## Privacy and safety
 
 - Messages and pages go only to Strata on your computer. Other addresses are refused.
@@ -68,7 +77,8 @@ Choose one below the message box:
 
 ## Known limits
 
-- It cannot see images or read embedded frames.
+- It cannot see images or read embedded frames. That includes scanned PDFs, and PDFs shown inside another page.
+- A long PDF does not fit in the model's memory at once, so a summary covers only the first part.
 - Some sites ignore automated clicks.
 - Small models may struggle with tasks that take several steps.
 
@@ -81,7 +91,7 @@ There is no build step. Edit the files in `extension`, then click the reload arr
 | `background.js` | Opens the panel and handles the right-click menu |
 | `panel.js` | Chat, streaming and the task loop |
 | `browser.js` | The model's tools and the approval rules |
-| `page.js` | Reads and acts inside a web page |
+| `page.js` | Reads and acts inside a web page, and reads PDFs |
 | `session.js`, `history.js` | Tab groups and saved chats |
 
 Run the tests with Strata closed:

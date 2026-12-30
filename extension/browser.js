@@ -6,7 +6,7 @@ const str = description => ({ type: 'string', description });
 const ref = str('Element ref from find_elements, such as e12');
 
 export const READ_TOOLS = [
-  fn('read_page', 'Read the text of the current tab.', { start: { type: 'integer', description: 'Character to start from, to continue a long page' } }),
+  fn('read_page', 'Read the text of the current tab, a web page or a PDF.', { find: str('Words to look for in a long page. Gives only the parts that contain them'), start: { type: 'integer', description: 'Character to start from, to continue a long page' } }),
   fn('list_tabs', 'List the tabs in the Strata group.'),
   fn('switch_tab', 'Make another tab of the group the current tab.', { tab: { type: 'integer', description: 'Tab number from list_tabs' } }, ['tab'])
 ];
@@ -28,8 +28,11 @@ const SEARCH_SITES = /(^|\.)(google\.[a-z.]{2,6}|bing\.com|duckduckgo\.com|searc
 /** An address the model wrote could carry page content to another site: ask when there is room for that. */
 const carriesData = u => !SEARCH_SITES.test(u.hostname) && (u.search.length > 1 || u.hash.length > 1 || u.pathname.length > 60 || u.hostname.length > 45);
 const originOf = url => { try { return new URL(url).origin; } catch { return ''; } };
-export const siteName = url => { try { return new URL(url).host; } catch { return 'this page'; } };
+export const siteName = url => { try { return new URL(url).host || 'this file'; } catch { return 'this page'; } };
 const isWeb = url => /^https?:\/\//i.test(url || '');
+const isLocalPdf = url => /^file:\/\/.*\.pdf([?#]|$)/i.test(url || '');
+/** Tabs whose text Strata can read. Of the files on this computer, only PDFs. */
+export const readable = url => isWeb(url) || isLocalPdf(url);
 
 function isPrivateHost(host) {
   host = host.toLowerCase().replace(/\.$/, '');
@@ -46,15 +49,21 @@ export class Browser {
   }
   async access() {
     const tab = await this.tab();
-    if (!isWeb(tab.url)) throw new Error('This tab is not a web page Strata can use. Ask the person to open a normal website.');
+    if (!readable(tab.url)) throw new Error('This tab is not a web page Strata can use. Ask the person to open a normal website.');
+    if (isLocalPdf(tab.url)) {
+      if (!(await chrome.extension.isAllowedFileSchemeAccess())) throw new Error('To read PDFs saved on this computer, open brave://extensions, then Details of this extension, and turn on “Allow access to file URLs”. Do not try again.');
+      return this.allowed(tab, 'file:///*', 'PDFs on this computer');
+    }
     const u = new URL(tab.url);
     if (['127.0.0.1', 'localhost'].includes(u.hostname)) return tab;
-    const pattern = `${u.protocol}//${u.hostname}/*`;
+    return this.allowed(tab, `${u.protocol}//${u.hostname}/*`, u.host);
+  }
+  async allowed(tab, pattern, name) {
     if (!(await chrome.permissions.contains({ origins: [pattern] }))) {
       // One question per site and task: a refusal is not asked again.
-      if (this.refused.has(pattern) || !(await this.askAccess(pattern, u.host))) {
+      if (this.refused.has(pattern) || !(await this.askAccess(pattern, name))) {
         this.refused.add(pattern);
-        throw new Error(`Strata has no access to ${u.host}. The person can allow it in Settings. Do not try again.`);
+        throw new Error(`Strata has no access to ${name}. The person can allow it in Settings. Do not try again.`);
       }
     }
     return tab;
@@ -81,13 +90,36 @@ export class Browser {
     }
     await new Promise(r => setTimeout(r, 250));
   }
-  async readText(start = 0) {
-    const p = await this.call('text', this.limit, start);
+  /** The viewer gives no text for a file on this computer, but does for a copy opened out of sight in the panel. */
+  async savedPdf(url, title, start, find) {
+    await this.access();
+    await import('./page.js');
+    if (this.saved?.url !== url) {
+      const file = await fetch(url).then(r => r.blob()).catch(() => { throw new Error('The file could not be opened. It may have been moved or deleted'); });
+      const copy = URL.createObjectURL(new Blob([file], { type: 'application/pdf' }));
+      const frame = document.createElement('iframe');
+      frame.className = 'unseen';
+      frame.inert = true;
+      frame.src = copy;
+      document.body.append(frame);
+      try { this.saved = { url, text: await __strata.pdfText(() => frame.contentDocument) }; }
+      catch (e) { throw /password/.test(e.message) ? new Error('Strata cannot read saved PDFs that need a password') : e; }
+      finally { frame.remove(); URL.revokeObjectURL(copy); }
+    }
+    return __strata.answer(this.saved.text, this.limit, start, find, true, title, url);
+  }
+  async readText(start = 0, find = '') {
+    const { url, title } = await this.tab();
+    const p = isLocalPdf(url) ? await this.savedPdf(url, title, start, find) : await this.call('text', this.limit, start, find);
+    if (p.error) throw new Error(p.error);
+    if (p.pdf && !p.total) throw new Error('This PDF has no text to read. It is probably a scan or pictures.');
+    if (find) return { ...p, shown: `${p.title}\n${p.url}\n\n${p.found || 'None of these words are on the page. Try other words.'}` };
     const end = p.start + p.text.length;
-    return { ...p, shown: `${p.title}\n${p.url}\n\n${p.text}${end < p.total ? `\n\n[Characters ${p.start} to ${end} of ${p.total}. Use read_page with start ${end} for more.]` : ''}` };
+    return { ...p, shown: `${p.title}\n${p.url}\n\n${p.text}${end < p.total ? `\n\n[Characters ${p.start} to ${end} of ${p.total}. Use read_page with find for the parts about something, or with start ${end} for what comes next.]` : ''}` };
   }
   async elements(max, find = '') {
     const p = await this.call('elements', max, find);
+    if (p.pdf) return `${p.title}\n${p.url}\n\nThis tab shows a PDF. It has nothing to click. Use read_page to read it.`;
     return `${p.title}\n${p.url}\nScroll: ${p.scroll}\n\n${p.lines.join('\n') || 'No matching elements.'}${p.more ? `\n[${p.more} more. Use find_elements with "find" to narrow the list.]` : ''}`;
   }
 
@@ -127,7 +159,7 @@ export class Browser {
 
   async run(name, a) {
     if (name === 'read_page') {
-      return (await this.readText(Math.max(0, Number(a.start) || 0))).shown;
+      return (await this.readText(Math.max(0, Number(a.start) || 0), String(a.find || ''))).shown;
     }
     if (name === 'find_elements') {
       return this.elements(this.listSize(), a.find);
@@ -141,7 +173,7 @@ export class Browser {
       this.tabId = tab.id;
       return `Switched to tab ${tab.id}: "${tab.title}" ${tab.url}`;
     }
-    if (name === 'scroll') { await this.call('scroll', a.direction); return 'Scrolled.'; }
+    if (name === 'scroll') { const out = await this.call('scroll', a.direction); if (out?.error) throw new Error(out.error); return 'Scrolled.'; }
     if (['navigate', 'open_tab', 'go_back'].includes(name)) {
       const tab = await this.tab();
       if (name === 'go_back') {
