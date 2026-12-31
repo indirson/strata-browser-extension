@@ -42,7 +42,7 @@ function isPrivateHost(host) {
 
 export class Browser {
   /** ask(card) resolves true or false. askAccess(origin) requests site access from the person's own click. */
-  constructor({ key, tabId, approval, limit, ask, askAccess, signal }) { Object.assign(this, { key, home: tabId, tabId, approval, limit, ask, askAccess, signal, refused: new Set() }); }
+  constructor({ key, tabId, approval, limit, ask, askAccess, signal, firstRef = 1 }) { Object.assign(this, { key, home: tabId, tabId, approval, limit, ask, askAccess, signal, firstRef, links: {}, refused: new Set() }); }
 
   async tab() {
     try { return await chrome.tabs.get(this.tabId); } catch { throw new Error('The tab was closed.'); }
@@ -81,6 +81,16 @@ export class Browser {
       throw new Error(`Brave does not allow this on the page: ${e.message}`);
     }
   }
+  /** Read something with refs in it. Refs are never used twice, on any page, so a link in an answer cannot lead to another item. */
+  async callRefs(method, ...args) {
+    const from = Math.max(this.firstRef, (await chrome.storage.session.get('nextRef')).nextRef || 1);
+    const p = await this.call(method, ...args, from);
+    if (p?.next > from) await chrome.storage.session.set({ nextRef: p.next });
+    Object.assign(this.links, p?.links);
+    return p;
+  }
+  /** The addresses behind the refs given since the last time. */
+  takeLinks() { const links = this.links; this.links = {}; return links; }
   async settle() {
     await new Promise(r => setTimeout(r, 450));
     for (let i = 0; i < 40; i++) {
@@ -110,7 +120,7 @@ export class Browser {
   }
   async readText(start = 0, find = '') {
     const { url, title } = await this.tab();
-    const p = isLocalPdf(url) ? await this.savedPdf(url, title, start, find) : await this.call('text', this.limit, start, find);
+    const p = isLocalPdf(url) ? await this.savedPdf(url, title, start, find) : await this.callRefs('text', this.limit, start, find);
     if (p.error) throw new Error(p.error);
     if (p.pdf && !p.total) throw new Error('This PDF has no text to read. It is probably a scan or pictures.');
     if (find) return { ...p, shown: `${p.title}\n${p.url}\n\n${p.found || 'None of these words are on the page. Try other words.'}` };
@@ -118,7 +128,7 @@ export class Browser {
     return { ...p, shown: `${p.title}\n${p.url}\n\n${p.text}${end < p.total ? `\n\n[Characters ${p.start} to ${end} of ${p.total}. Use read_page with find for the parts about something, or with start ${end} for what comes next.]` : ''}` };
   }
   async elements(max, find = '', fresh = false) {
-    const p = await this.call('elements', max, find, fresh);
+    const p = await this.callRefs('elements', max, find, fresh);
     if (p.pdf) return `${p.title}\n${p.url}\n\nThis tab shows a PDF. It has nothing to click. Use read_page to read it.`;
     return `${p.title}\n${p.url}\nScroll: ${p.scroll}\n\n${p.lines.join('\n') || (fresh ? 'Nothing new appeared.' : 'No matching elements.')}${p.more ? `\n[${p.more} more. Use find_elements with "find" to narrow the list.]` : ''}`;
   }

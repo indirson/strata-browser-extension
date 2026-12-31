@@ -9,12 +9,25 @@ function inline(parent, text) {
     if (m[2] !== undefined) { el = document.createElement('code'); el.textContent = m[2]; }
     else if (m[3] !== undefined) { el = document.createElement('strong'); inline(el, m[3]); }
     else if (m[4] !== undefined) { el = document.createElement('em'); inline(el, m[4]); }
-    else { el = document.createElement('a'); el.href = m[6]; el.title = m[6]; el.target = '_blank'; el.rel = 'noreferrer noopener'; el.textContent = m[5]; }
+    else { el = document.createElement('a'); el.href = m[6]; el.title = m[6]; el.target = '_blank'; el.rel = 'noreferrer noopener'; el.dir = 'auto'; inline(el, m[5]); }
     parent.append(el);
     last = m.index + m[0].length;
   }
   parent.append(text.slice(last));
 }
+/**
+ * Turn the refs of page links into their addresses: [Blue chair](e12). The addresses come from the page, not from the model.
+ * A ref that was never given becomes plain text.
+ */
+export const linked = (text, links = {}) => text.split(/(```[\s\S]*?(?:```|$))/).map((part, i) => {
+  if (i % 2) return part;
+  const url = ref => Object.hasOwn(links, ref) && /^https?:\/\//.test(links[ref]) && links[ref].replace(/[()*`\s]/g, c => `%${c.charCodeAt(0).toString(16)}`);
+  return part.replace(/\[((?:[^[\]\n]|\[[^[\]\n]*\])+)\]\([#<]?(e\d+)>?\)/g, (_, name, ref) => url(ref) ? `[${name.replace(/\[/g, '(').replace(/\]/g, ')')}](${url(ref)})` : name)
+    .replace(/\[(e\d+)\](?!\()|\((e\d+)\)/g, (all, a, b) => url(a || b) ? `[(open)](${url(a || b)})` : all)
+    .replace(/\[([^[\]\n]+)\]\(e?\d*$/, '$1'); // still being written
+}).join('');
+/** The links an answer uses. */
+export const usedLinks = (text, links) => Object.fromEntries([...new Set(text.match(/\be\d+\b/g))].filter(ref => Object.hasOwn(links, ref)).map(ref => [ref, links[ref]]));
 const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(s => s.trim());
 
 export function render(target, source) {

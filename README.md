@@ -10,6 +10,7 @@ This is a separate project. It talks to Strata through its local API and contain
 
 - **Chat** with the model loaded in Strata, with a stop button and a token count.
 - **Read pages.** Ask about the open page, or summarize it in one click.
+- **Open what it found.** Products, headlines and other items in an answer link to their own page.
 - **Read PDFs** open in the browser, the same way as pages. In a long one, Strata searches for the parts it needs.
 - **Right-click selected text** to ask about, explain, summarize, translate or improve it.
 - **Act on pages.** It clicks, types, picks from lists, scrolls, and opens addresses and tabs.

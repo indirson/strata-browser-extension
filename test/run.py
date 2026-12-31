@@ -144,6 +144,15 @@ try:
     J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/feed'); time.sleep(.4); say('FEED please','act'); idle(); x=[y['content'] for y in calls()[-1] if y['role']=='tool']
     ok('main part of the page listed before menus',x[0].index('Printer 0 ')<x[0].index('Menu one')); old=set(re.findall(r'Printer \d+ ',x[0])); new=re.findall(r'Printer \d+ ',x[1])
     ok('scrolling gives only what is new, enough for a step',len(new)>=20 and not old&set(new) and 'Menu one' not in x[1]); ok('the same page is not sent twice',len(x[2])>400 and 'Nothing changed' in x[3])
+    # names in an answer open the item's own page
+    J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/feed?2'); time.sleep(.4); say('NAMES please','read'); idle(); time.sleep(.3)
+    hrefs=lambda: pan.locator('.answer a').evaluate_all('a=>a.map(x=>[x.textContent,x.href])'); want=[['Printer 3','http://127.0.0.1:8791/i3'],['Printer (used) 7','http://127.0.0.1:8791/i7']]
+    text=pan.locator('.answer').last.inner_text(); sent=[m for m in calls()[-1] if m['role']=='user'][-1]['content']
+    ok('names link to the real page',hrefs()==want and 'Made up' in text and 'e99999' not in text); ok('addresses are not sent to the model','127.0.0.1:8791/i3' not in sent and '[e' in sent)
+    pan.reload(); pan.wait_for_selector('.dot.on'); pan.wait_for_timeout(300); ok('links stay when the panel is opened again',hrefs()==want)
+    refs=lambda: set(re.findall(r'\[(e\d+)\] Printer',[m for m in calls()[-1] if m['role']=='user'][-1]['content']))
+    first=refs(); site.goto('http://127.0.0.1:8791/feed?3'); time.sleep(.4); say('NAMES again','read'); idle(); ok('a ref is never used for two items',len(first)>9 and len(refs())>9 and not first&refs())
+    site.reload(); time.sleep(.4); say('NAMES once more','read'); idle(); ok('a page opened again is not sent twice',not refs())
     J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/long'); time.sleep(.4); n=len(calls()); say('FOREVER','act'); idle(); reqs=[r['req'] for r in json.load(urllib.request.urlopen('http://127.0.0.1:8791/log')) if r!='disconnected'][n:]
     ok('an answer when the steps run out',len(reqs)==26 and reqs[-1].get('tool_choice')=='none' and 'No steps are left' in reqs[-1]['messages'][-1]['content'] and 'tool_choice' not in reqs[-2] and 'kettle' in pan.locator('.answer').last.inner_text() and 'Stopped after 25 steps' in pan.locator('.step').last.inner_text())
     end=str(reqs[-1]['messages']); ok('prices are remembered when a page is dropped','Earlier page content removed' in end and 'Kept from this page' in end and 'lid for 12 EUR' in end)

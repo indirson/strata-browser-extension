@@ -35,7 +35,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if s.path=='/v1/models': return s.out(json.dumps({'object':'list','data':[{'id':'qwen','meta':{'label':'Qwen test'},'context_length':32768},{'id':'x','alias_of':'qwen'}]}),'application/json')
         if s.path.startswith('/papers/'): # made by run.py; no .pdf in the address, so download managers leave it alone
             b=open(s.path[8:].split('?')[0]+'.pdf','rb').read(); s.send_response(200); s.send_header('content-type','application/pdf'); s.end_headers(); s.wfile.write(b); return
-        s.out('<title>Done</title>Order done' if s.path.startswith('/done') else LONG_PAGE if s.path=='/long' else FEED if s.path=='/feed' else PAGE)
+        s.out('<title>Done</title>Order done' if s.path.startswith('/done') else LONG_PAGE if s.path=='/long' else FEED if s.path.startswith('/feed') else PAGE)
     def do_POST(s):
         r=json.loads(s.rfile.read(int(s.headers['content-length']))); LOG.append({'origin':s.headers.get('origin'),'req':r})
         s.send_response(200); s.send_header('content-type','text/event-stream'); s.end_headers()
@@ -51,6 +51,11 @@ class H(http.server.BaseHTTPRequestHandler):
             if p:
                 if 'BLOCKED' in u: e({'content':'Opening it now.'})
                 a=json.dumps(p[1]); e({'tool_calls':[{'index':0,'id':f'c{len(LOG)}','function':{'name':p[0],'arguments':a[:5]}}]}); e({'tool_calls':[{'index':0,'function':{'arguments':a[5:]}}]}); e({},'tool_calls')
+            elif 'NAMES' in u:
+                import re
+                g=lambda n: re.search(r'\[(e\d+)\] Printer %d '%n,str(r['messages']))[1]
+                for x in ['| Item | Price |\n|---|---|\n| [**Printer 3**](',g(3),') | 1003 |\n\n- [Printer [used] 7](',g(7),')\n- [Made up](e99999)\n- [Bad](javascript:alert(1))']: e({'content':x})
+                e({},'stop')
             else:
                 for c in ['**The kettle** costs 40 euros.\n\n','- Holds 1.7 litres\n- Blue <img src=x onerror=alert(1)>\n\n','| A | B |\n|---|---|\n| 1 | 2 |\n\n```js\nlet a=1\n```']: e({'content':c})
                 e({},'stop')

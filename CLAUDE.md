@@ -35,6 +35,7 @@ A Manifest V3 extension for Brave: a side panel that talks to the model in the l
 - Of the files on this computer, read only a PDF that is open in the tab (`readable()` in `browser.js`).
 - Never read or fill private fields (`secret()` in `page.js`).
 - `RISKY` and `carriesData` in `browser.js` decide what needs approval. Recheck the element after approval, as `checked()` does.
+- Links to page items: the model writes a ref, `[Blue chair](e12)`, and `linked()` in `markdown.js` puts in the address taken from the page. Never send those addresses to the model. Refs must stay unique across pages (`callRefs()` in `browser.js`), or a name could open another item.
 - Render replies with `markdown.js`: no `innerHTML`, no images.
 - `sidePanel.open()` must run directly in the click, with nothing awaited before it.
 - Panels belong to one tab. New tabs open in the background so approval cards stay in view.

@@ -3,6 +3,8 @@
   if (globalThis.__strata) return;
   const refs = new Map();
   const ids = new WeakMap();
+  const byHref = new Map(); // a list drawn again by the page keeps its refs
+  const seen = new Set();   // refs the model was given
   let next = 1;
   const clean = (s, n = 120) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
   const SELECTOR = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[contenteditable=""],[contenteditable=true],[onclick]';
@@ -60,6 +62,44 @@
     const el = refs.get(ref)?.deref();
     if (!el || !el.isConnected) return null;
     return el;
+  }
+
+  const linkOf = el => el.tagName === 'A' && /^https?:/.test(el.href) && el.href.length < 2000 ? el.href : '';
+  /** The ref this element has, or had before the page drew it again. */
+  function known(el) {
+    let ref = ids.get(el);
+    const old = !ref && linkOf(el) && byHref.get(el.href);
+    if (old && !find(old)) { ref = old; ids.set(el, ref); refs.set(ref, new WeakRef(el)); }
+    return ref;
+  }
+  function refFor(el) {
+    let ref = known(el);
+    if (!ref) {
+      ref = `e${next++}`;
+      ids.set(el, ref); refs.set(ref, new WeakRef(el));
+      if (linkOf(el)) byHref.set(el.href, ref);
+    }
+    return ref;
+  }
+  /** Put the ref before every link that names an item, such as a headline or a product. Short links inside a sentence stay as they are. */
+  function mark(text, root) {
+    const lines = text.split('\n'), done = new Set(), here = location.href.split('#')[0];
+    let at = 0;
+    for (const a of root.querySelectorAll('a[href]')) {
+      if (done.size >= 150) break;
+      const href = linkOf(a);
+      if (!href || done.has(href) || href.split('#')[0] === here) continue;
+      const own = a.innerText.split('\n').map(l => clean(l, 1000)).filter(Boolean);
+      if (!own.length || (own.length === 1 && own[0].length < 20) || !visible(a)) continue;
+      let i = at;
+      while (i < lines.length && !(own.length > 1 ? lines[i] === own[0] && lines[i + 1] === own[1] : lines[i].includes(own[0]))) i++;
+      if (i === lines.length) continue;
+      const from = lines[i].indexOf(own[0]);
+      lines[i] = `${lines[i].slice(0, from)}[${refFor(a)}] ${lines[i].slice(from)}`;
+      done.add(href);
+      at = i;
+    }
+    return lines.join('\n');
   }
 
   /** Same element, same site and same wording as the person approved. */
@@ -168,29 +208,38 @@
   globalThis.__strata = {
     pdfText, answer,
     /** The page's or PDF's text. `start` continues a long one, `find` gives the parts with those words. */
-    text(max, start = 0, find = '') {
+    text(max, start = 0, find = '', from = 1) {
       if (isPdf) return (pdf ||= pdfText(() => document)).then(t => answer(t, max, start, find, true), e => { pdf = null; return { error: e.message }; });
       const main = document.querySelector('main, [role=main], article');
       const focus = main?.innerText || '';
-      return answer(tidy(focus.length > 600 ? focus : document.body?.innerText || ''), max, start, find);
+      const root = focus.length > 600 ? main : document.body;
+      next = Math.max(next, from);
+      const out = answer(root ? mark(tidy(root.innerText), root) : '', max, start, find), links = {};
+      for (const [, ref] of (out.found ?? out.text).matchAll(/\[(e\d+)\]/g)) {
+        const el = refs.get(ref)?.deref();
+        if (el && linkOf(el)) { links[ref] = el.href; seen.add(ref); }
+      }
+      return { ...out, links, next };
     },
     /** Links, buttons and fields, those in the main part of the page first. `fresh` gives only the ones not listed before. */
-    elements(max, find, fresh) {
+    elements(max, find, fresh, from = 1) {
       if (isPdf) return { title: document.title, url: location.href, pdf: true };
       const query = (find || '').toLowerCase();
-      const lines = [];
+      const lines = [], links = {};
+      next = Math.max(next, from);
       let more = 0;
       const main = document.querySelector('main, [role=main]');
       const all = [...walk(document)].filter(el => el.matches(SELECTOR));
       if (main) all.sort((a, b) => main.contains(b) - main.contains(a));
       for (const el of all) {
-        if ((fresh && ids.has(el)) || !visible(el)) continue;
+        if ((fresh && seen.has(known(el))) || !visible(el)) continue;
         const d = describe(el);
         if (!d.label && d.kind === 'link') continue;
         if (query && !`${d.kind} ${d.label}`.toLowerCase().includes(query)) continue;
         if (lines.length >= max) { more++; continue; }
-        let ref = ids.get(el);
-        if (!ref) { ref = `e${next++}`; ids.set(el, ref); refs.set(ref, new WeakRef(el)); }
+        const ref = refFor(el);
+        seen.add(ref);
+        if (linkOf(el)) links[ref] = el.href;
         let extra = '';
         if (d.secret) extra = ' (private: the person fills this in)';
         else if (el.type === 'checkbox' || el.type === 'radio') extra = el.checked ? ' (checked)' : ' (not checked)';
@@ -199,7 +248,7 @@
         if (el.disabled) extra += ' (disabled)';
         lines.push(`${ref} ${d.kind} "${d.label}"${extra}`);
       }
-      return { title: document.title, url: location.href, lines, more, scroll: `${Math.round(scrollY)} of ${Math.max(0, document.documentElement.scrollHeight - innerHeight)}` };
+      return { title: document.title, url: location.href, lines, more, links, next, scroll: `${Math.round(scrollY)} of ${Math.max(0, document.documentElement.scrollHeight - innerHeight)}` };
     },
     inspect(ref) {
       const el = find(ref);
@@ -256,7 +305,7 @@
     /** How many elements the model has not been told about. */
     unseen() {
       let n = 0;
-      for (const el of walk(document)) if (el.matches(SELECTOR) && !ids.has(el) && visible(el)) n++;
+      for (const el of walk(document)) if (el.matches(SELECTOR) && !seen.has(known(el)) && visible(el)) n++;
       return n;
     }
   };
