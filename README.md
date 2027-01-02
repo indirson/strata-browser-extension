@@ -17,6 +17,7 @@ This is a separate project. It talks to Strata through its local API and contain
 - **Stay in its own tab group.** The panel shows only on the tab where you opened it.
 - **Add your own shortcuts** in **Settings**. Each saved prompt becomes a button above the message box.
 - **Save chats** so you can search what was said in them, reopen and continue them.
+- **Send chats to the Strata app**, with a button or after every answer. See [below](#chats-in-the-strata-app).
 - **Copy an answer or try again** with the buttons below it. Press **Esc** to stop an answer.
 - **Notify you** when it needs approval or is done while you are on another tab. You can turn this off in **Settings**. If nothing appears, check that your computer allows notifications from your browser. In Windows, that is **Settings → System → Notifications**.
 
@@ -45,6 +46,18 @@ Most people can skip this: the extension finds Strata by itself on its usual por
 **To check only the port:** in Strata, open **Settings → General → Advanced** and look under **App port**. It says, for example, "Using port 47831 now." Put that number in the address: `http://127.0.0.1:47831/v1`.
 
 Don't use **Model server port** (usually 18500), which is just below it. That one is for Strata's internal use.
+
+### Chats in the Strata app
+
+**Send to Strata**, in the list of saved chats, adds the open chat to Strata's own chat list. Sending it again updates it there. If you went on with it in Strata, your copy stays and the new one is added beside it.
+
+This needs a version of Strata with **Receive chats**, which is not in the official release yet (0.2.49). With other versions, the button offers a file instead.
+
+1. In Strata, open **Serving**. Set an API key if there is none, and turn on **Receive chats**.
+2. Put the same key in the extension's **Settings**, in **API key**.
+3. To send every chat by itself, also tick **Send every chat to Strata automatically**. Chats in private windows are left out.
+
+The extension can only add chats. It cannot read, change or delete others in Strata.
 
 ## Page access
 

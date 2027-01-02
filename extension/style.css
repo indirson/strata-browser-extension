@@ -58,6 +58,7 @@ textarea{width:100%;resize:none;max-height:180px;border:1px solid var(--line);ba
 .chat .open:hover{background:var(--code)}
 .chat .open span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat small{color:var(--soft);font-size:12px}.chat.now .open span{font-weight:600;color:var(--accent)}
+.given{margin:0;font-size:12.5px;overflow-wrap:anywhere}.given button{margin-top:6px}
 .foot{display:flex;gap:8px;justify-content:space-between}
 header .icon{display:flex;padding:6px}.icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .icon:hover{color:var(--ink)}#chats[aria-expanded=true] .closed,#chats[aria-expanded=false] .opened{display:none}

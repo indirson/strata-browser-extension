@@ -8,6 +8,7 @@ export const DEFAULTS = {
   approval: 'risky',
   language: 'English',
   notify: true,
+  sendChats: false, // hand every chat to the Strata app
   shortcuts: [], // the person's own prompts: { name, prompt }
   mode: 'read'
 };
@@ -40,9 +41,19 @@ export async function api(settings, path, options = {}) {
     let message = '';
     try { const body = await res.json(); message = body.error?.message || body.error || body.message || ''; } catch {}
     if (res.status === 401) throw new Error('Strata needs an API key. Copy it from Serving in Strata into Settings here.');
-    throw new Error(typeof message === 'string' && message ? message : `Strata answered with error ${res.status}.`);
+    throw Object.assign(new Error(typeof message === 'string' && message ? message : `Strata answered with error ${res.status}.`), { status: res.status });
   }
   return res;
+}
+
+/**
+ * Add a chat to the Strata app's own list. Strata takes it only with its API key and while “Receive chats” is on there, and it
+ * never gives a chat back. `auto`: not asked for by a click, so a chat deleted in Strata stays deleted.
+ */
+export async function giveChat(settings, key, { title, turns }, auto = false) {
+  const body = JSON.stringify({ key, title, auto, messages: turns.map(t => ({ role: t.role, content: t.text })) });
+  const res = await api(settings, '/chats', { method: 'POST', body, signal: AbortSignal.timeout(20000) });
+  return (await res.json()).status;
 }
 
 export async function listModels(settings) {

@@ -31,3 +31,35 @@ export const deleteChats = ids => locked(async () => {
 });
 export const asText = messages => messages.filter(m => (m.role === 'user' || m.role === 'assistant') && (m.shown || m.content))
   .map(m => `**${m.role === 'user' ? 'Me' : 'Strata'}:**\n${m.shown || linked(m.content, m.links)}`).join('\n\n');
+
+/** One message as Strata's file needs it: no line that looks like the start of another message, and no code block left open. */
+function fileText(text) {
+  let open = '';
+  const lines = text.trim().split('\n').map(line => {
+    const mark = /^\s*(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
+    if (open) { if (mark && mark[0] === open[0] && mark.length >= open.length && line.trim() === mark) open = ''; }
+    else if (mark) open = mark;
+    else if (/^## (User|Assistant|Note|System)\s*$/.test(line)) return ` ${line}`;
+    return line;
+  });
+  return lines.join('\n') + (open && `\n${open}`);
+}
+/** What the two said, without the steps between and without page text. */
+export function turnsOf(messages) {
+  const turns = [];
+  for (const m of messages) {
+    const text = m.role === 'user' ? m.shown || m.content : m.role === 'assistant' ? linked(m.content || '', m.links) : '';
+    if (!text.trim()) continue;
+    // What was written between the steps of one task is one answer.
+    if (turns.at(-1)?.role === m.role) turns.at(-1).text += `\n\n${text.trim()}`; else turns.push({ role: m.role, text: text.trim() });
+  }
+  return { title: (turns[0]?.text || 'Chat').replace(/\s+/g, ' ').trim().slice(0, 90), turns };
+}
+/** The chat as the file Strata's "Export as Markdown" writes, so that its "Import conversation" can open it. */
+export function forStrata(messages) {
+  const { title, turns } = turnsOf(messages);
+  return {
+    name: `${title.replace(/[^\p{L}\p{M}\p{N}._-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'chat'}.md`,
+    text: [`# ${title}`, ...turns.map(t => `## ${t.role === 'user' ? 'User' : 'Assistant'}\n\n${fileText(t.text)}`)].join('\n\n')
+  };
+}

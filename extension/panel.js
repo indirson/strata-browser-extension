@@ -1,8 +1,8 @@
-import { api, connectTo, getSettings } from './common.js';
+import { api, connectTo, getSettings, giveChat } from './common.js';
 import { ACT_TOOLS, Browser, readable, READ_TOOLS, siteName } from './browser.js';
 import { linked, render, usedLinks } from './markdown.js';
 import { groupTabs, sessionFor } from './session.js';
-import { asText, chatTexts, deleteChats, listChats, loadChat, saveChat } from './history.js';
+import { asText, chatTexts, deleteChats, forStrata, listChats, loadChat, saveChat, turnsOf } from './history.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
@@ -344,6 +344,17 @@ async function save() {
   if (messages.length && currentTab && !currentTab.incognito) await saveChat(chatId, messages, siteName(currentTab.url)).catch(console.error);
 }
 
+/** Hand the chat to the Strata app after every answer, when the person chose that in Settings. A problem is told once, not after every answer. */
+let giving = Promise.resolve(), giveProblem = '';
+function giveAlong() {
+  const id = chatId, chat = turnsOf(messages);
+  giving = giving.then(() => giveChat(settings, id, chat, true)).then(() => { giveProblem = ''; }, e => {
+    if (giveProblem !== e.message) show(el('div', 'step bad', `Chat not sent to Strata: ${giveText(e)}`));
+    giveProblem = e.message;
+  });
+}
+const giveText = e => e.status === 404 ? 'this version of Strata can\'t receive chats yet.' : e.name === 'TimeoutError' ? "Strata didn't answer in time." : e.message;
+
 /* ---- One request, from question to answer ---- */
 async function send(text, options) {
   if (running || !text.trim()) return;
@@ -440,6 +451,7 @@ async function run(text, { mode = $('mode').value, shown, prepare, links, whole 
     setRunning(false);
     offerRetry();
     save();
+    if (settings.sendChats && currentTab && !currentTab.incognito && messages.at(-1)?.role === 'assistant') giveAlong();
   }
 }
 function showUsage(tokens) {
@@ -507,7 +519,8 @@ function showChats(on) {
   $('chats').setAttribute('aria-label', $('chats').title);
   $('chats').setAttribute('aria-expanded', on);
   texts = null;
-  if (on) { $('find').value = ''; $('copy').disabled = !messages.length; drawChats(); $('find').focus(); }
+  $('given').hidden = true;
+  if (on) { $('find').value = ''; $('copy').disabled = $('give').disabled = !messages.length; drawChats(); $('find').focus(); }
 }
 let texts = null, drawing = 0; // what the chats say, read once while the list is open
 /** The words around a match, with the match marked. */
@@ -547,7 +560,7 @@ function startNew() {
   messages = [];
   selection = '';
   showUsage(0);
-  $('copy').disabled = true;
+  $('copy').disabled = $('give').disabled = true;
   save();
   welcome();
   readTab();
@@ -625,6 +638,30 @@ $('new').onclick = () => { showChats(false); startNew(); input.focus(); };
 $('chats').onclick = () => showChats($('history').hidden);
 $('find').oninput = () => drawChats();
 $('copy').onclick = async () => { await navigator.clipboard.writeText(asText(messages)); $('copy').textContent = 'Copied'; setTimeout(() => ($('copy').textContent = 'Copy this chat'), 1500); };
+$('give').onclick = async () => {
+  const say = (text, ...more) => { $('given').hidden = false; $('given').replaceChildren(text, ...more); };
+  $('give').disabled = true;
+  say('Sending…');
+  try {
+    const status = await giveChat(settings, chatId, turnsOf(messages));
+    say(status === 'unchanged' ? 'Strata already has this chat.' : status === 'updated' ? 'Updated in Strata.' : 'Added to the chat list in Strata.');
+  } catch (e) {
+    const file = el('button', '', 'Save a file instead');
+    file.type = 'button';
+    file.title = 'For “Import conversation” in Strata';
+    file.onclick = saveFile;
+    const text = giveText(e);
+    say(text[0].toUpperCase() + text.slice(1), el('br'), file);
+  }
+  $('give').disabled = !messages.length;
+};
+function saveFile() {
+  const { name, text } = forStrata(messages), link = el('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
 $('clear').onclick = async () => { if (confirm('Delete all saved chats? This cannot be undone.')) removeChats((await listChats()).map(c => c.id)); };
 $('settings').onclick = () => chrome.runtime.openOptionsPage();
 $('mode').onchange = saveMode;

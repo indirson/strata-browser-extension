@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const FIELDS = ['baseUrl', 'apiKey', 'effort', 'language'];
 const ALL = ['http://*/*', 'https://*/*'];
 const status = text => { $('status').textContent = text; };
-const read = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, $(f).value.trim()])), notify: $('notify').checked, approval: document.querySelector('[name=approval]:checked').value, baseUrl: cleanBaseUrl($('baseUrl').value) });
+const read = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, $(f).value.trim()])), notify: $('notify').checked, sendChats: $('sendChats').checked, approval: document.querySelector('[name=approval]:checked').value, baseUrl: cleanBaseUrl($('baseUrl').value) });
 
 const LANGUAGES = ['ar', 'bn', 'bg', 'ca', 'zh-Hans', 'zh-Hant', 'hr', 'cs', 'da', 'nl', 'en', 'fi', 'fr', 'de', 'el', 'he', 'hi', 'hu', 'id', 'it', 'ja', 'ko', 'ms', 'no', 'fa', 'pl', 'pt', 'ro', 'ru', 'sr', 'sk', 'es', 'sw', 'sv', 'ta', 'th', 'tr', 'uk', 'ur', 'vi'];
 /** Each language by its English name, which the model gets, and its own name. */
@@ -23,6 +23,7 @@ const s = await getSettings();
 s.language = fillLanguages(s.language);
 for (const f of FIELDS) $(f).value = s[f];
 $('notify').checked = s.notify;
+$('sendChats').checked = s.sendChats;
 document.querySelector(`[value="${s.approval}"]`).checked = true;
 
 /* ---- The person's own shortcuts ---- */

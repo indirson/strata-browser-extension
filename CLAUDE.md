@@ -10,7 +10,9 @@ A Manifest V3 extension for Brave: a side panel that talks to the model in the l
 ## Strata's API
 
 - OpenAI-compatible at `http://127.0.0.1:<port>/v1`. The desktop app was found on port 47831; its server's own default is 8791. `common.js` tries both.
-- `/v1` accepts `chrome-extension://` origins. `/api/*` refuses them on purpose, so the extension cannot read or add chats in the Strata app. Do not work around that.
+- `/v1` accepts `chrome-extension://` origins. `/api/*` refuses them on purpose, so the extension cannot read chats in the Strata app. Do not work around that.
+- The one way in is `POST /v1/chats` (`giveChat()` in `common.js`): it adds a chat, or updates one this extension sent and nobody changed since. It needs the API key and **Receive chats** in Strata. It is our own addition to Strata (branch `chat-inbox` in `../strata-chat-import`), not in 0.2.49: other versions answer 404, and a Strata update removes it from this computer.
+- `auto: true` marks a chat sent without a click, so one deleted in Strata does not come back.
 - Models report `context_length` in `/v1/models`. `reasoning_effort: "none"` turns thinking off.
 - Each request has a fixed cost of several seconds on a partly offloaded model. Prefer fewer requests: send the page with the question, and return the new page state with each action.
 - The three reading tools cost 2.7 s per question (measured on Qwen4-35B-A3B Q4). `needsTools()` leaves them out when the whole page is in the message and the group has one tab.
@@ -43,7 +45,7 @@ A Manifest V3 extension for Brave: a side panel that talks to the model in the l
 - `sidePanel.open()` must run directly in the click, with nothing awaited before it.
 - Panels belong to one tab. New tabs open in the background so approval cards stay in view.
 - Notifications name the site only, nothing in private windows, and never approve anything themselves.
-- Saved chats leave out long page text and skip private windows.
+- Saved chats leave out long page text and skip private windows. Automatic sending to Strata is off at first and skips them too.
 
 ## Not tested
 

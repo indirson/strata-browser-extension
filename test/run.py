@@ -104,6 +104,32 @@ try:
     J("(window.confirm=()=>true,0)")
     J("(document.getElementById('find').value='second',document.getElementById('find').oninput())"); time.sleep(.3); ok('search',pan.locator('.chat').count()==1)
     long=J("import('./history.js').then(async h=>{await h.saveChat('zz',[{role:'user',content:'q <web_content>'+'x'.repeat(5000)+'</web_content>',shown:'q'}],'s');return JSON.stringify(await h.loadChat('zz')).length})"); ok('page text left out',long<400)
+    # a chat as a file for Strata's import. The click is caught, so nothing is downloaded.
+    f=J("""import('./history.js').then(h=>h.forStrata([{role:'user',content:'long <web_content>secretpage</web_content>',shown:'Find: a "chair"?\\n## User\\nok'},{role:'assistant',content:'Looking.',tool_calls:[{}]},{role:'tool',content:'hiddenword'},
+      {role:'assistant',content:'See [Blue chair](e5)\\n```js\\n## User\\nlet a',links:{e5:'https://shop.example/5'}},{role:'user',content:'Thanks'}]))""")
+    ok('file for Strata',f=={'name':'Find-a-chair-User-ok.md','text':'# Find: a "chair"? ## User ok\n\n## User\n\nFind: a "chair"?\n ## User\nok\n\n## Assistant\n\nLooking.\n\nSee [Blue chair](https://shop.example/5)\n```js\n## User\nlet a\n```\n\n## User\n\nThanks'})
+    J("document.querySelector('.chat .open').click()"); time.sleep(.5); J("document.getElementById('chats').click()"); time.sleep(.4)
+    # hand the open chat to the Strata app
+    web=lambda p: urllib.request.urlopen('http://127.0.0.1:8791'+p).read(); given=lambda: json.loads(web('/chats')); note=lambda: pan.locator('#given').inner_text()
+    def give(): J("document.getElementById('give').click()"); until("!document.getElementById('give').disabled")
+    give(); a=note(); give(); x=given(); pan.screenshot(path='give.png')
+    ok('chat sent to Strata',a=='Added to the chat list in Strata.' and note()=='Updated in Strata.' and len(x)==2 and x[0]['key']==x[1]['key'] and x[0]['auto'] is False and x[0]['messages'][0]['role']=='user' and x[0]['messages'][1]['role']=='assistant')
+    ok('only the words of the two are sent','<web_content>' not in str(x) and all(set(m)=={'role','content'} for m in x[0]['messages']))
+    web('/inbox/403'); give(); ok('Strata says why it refuses',note().startswith('Receiving chats is off.'))
+    web('/inbox/404'); give(); pan.screenshot(path='give2.png'); ok('told when Strata is too old',"can't receive chats yet" in note())
+    x=J("""(async()=>{let b,n;const u=URL.createObjectURL,k=HTMLAnchorElement.prototype.click;URL.createObjectURL=x=>(b=x,'blob:x');HTMLAnchorElement.prototype.click=function(){n=this.download};document.querySelector('#given button').click();URL.createObjectURL=u;HTMLAnchorElement.prototype.click=k;return [n,await b.text()]})()""")
+    ok('a file instead',x[0].endswith('.md') and x[1].startswith('# ') and '\n\n## User\n\n' in x[1] and '\n\n## Assistant\n\n' in x[1] and '<web_content>' not in x[1])
+    # after every answer, when that is chosen
+    n=len(given()); J("document.getElementById('chats').click()"); ask('ALONG none','chat'); time.sleep(.3); ok('nothing is sent by itself at first',len(given())==n)
+    J("chrome.storage.local.set({sendChats:true})"); time.sleep(.3); bad=lambda: pan.locator('#log > .step.bad').count(); m=bad()
+    ask('ALONG one','chat'); time.sleep(.4); ask('ALONG two','chat'); time.sleep(.4); ok('a problem is told once',bad()==m+1 and 'not sent to Strata' in pan.locator('#log > .step.bad').last.inner_text())
+    web('/inbox/200'); ask('ALONG three','chat'); time.sleep(.4); x=given(); ok('sent after an answer',len(x)==n+1 and x[-1]['auto'] is True and 'ALONG three' in str(x[-1]['messages']))
+    for name,tab in (('from a private window','{...t,incognito:true}'),('when the tab is unknown','null')):
+      J("window.realGet=chrome.tabs.get.bind(chrome.tabs); chrome.tabs.get=async id=>{const t=await realGet(id);return "+tab+"}; document.getElementById('mode').dispatchEvent(new Event('change'))"); time.sleep(.2)
+      n=len(given()); ask('ALONG private','chat'); time.sleep(.4); ok('nothing is sent '+name,len(given())==n)
+      J("chrome.tabs.get=realGet; document.getElementById('mode').dispatchEvent(new Event('change'))"); time.sleep(.2)
+    ask('ALONG again','chat'); time.sleep(.4); ok('and sent again after that',len(given())==n+1)
+    J("chrome.storage.local.set({sendChats:false})"); time.sleep(.2); J("document.getElementById('new').click()"); time.sleep(.2); J("document.getElementById('chats').click()"); time.sleep(.3)
     o=c.new_page(); o.set_viewport_size({'width':800,'height':900}); o.goto(f'chrome-extension://{eid}/options.html'); o.click('#test'); o.wait_for_timeout(500); ok('options test','Connected' in o.inner_text('#status')); 
     o.fill('#baseUrl','http://evil.com'); o.click('button[type=submit]'); ok('remote address refused','must start' in o.inner_text('#status')); o.screenshot(path='5.png')
     # a question sent with a long page must outlive the page text when space runs out
