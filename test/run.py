@@ -144,6 +144,12 @@ try:
     J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/feed'); time.sleep(.4); say('FEED please','act'); idle(); x=[y['content'] for y in calls()[-1] if y['role']=='tool']
     ok('main part of the page listed before menus',x[0].index('Printer 0 ')<x[0].index('Menu one')); old=set(re.findall(r'Printer \d+ ',x[0])); new=re.findall(r'Printer \d+ ',x[1])
     ok('scrolling gives only what is new, enough for a step',len(new)>=20 and not old&set(new) and 'Menu one' not in x[1]); ok('the same page is not sent twice',len(x[2])>400 and 'Nothing changed' in x[3])
+    # the open page goes along with a request to act, so the model knows where it is
+    J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/shop'); time.sleep(.4); say('Press something','act'); idle(); m=calls()[-1]; x=[y['content'] for y in m if y['role']=='user'][-1]
+    ok('elements sent with a request to act','/shop' in x and re.search(r'e\d+ \w+ [^\n]*"Show details"',x) is not None and '<web_content>' in x and '/shop' not in m[0]['content'] and 'Shop test' not in m[0]['content'])
+    ok('the person sees only their own words',pan.locator('.user').last.inner_text()=='Press something')
+    say('And once more','act'); idle(); x=[y['content'] for y in calls()[-1] if y['role']=='user'][-1]; ok('the same elements are not sent twice',x=='And once more')
+    site.goto('about:blank'); time.sleep(.4); say('Nothing open','act'); idle(); x=[y['content'] for y in calls()[-1] if y['role']=='user'][-1]; ok('told that no website is open','not a website' in x and '<web_content>' not in x)
     # names in an answer open the item's own page
     J("document.getElementById('new').click()"); site.goto('http://127.0.0.1:8791/feed?2'); time.sleep(.4); say('NAMES please','read'); idle(); time.sleep(.3)
     hrefs=lambda: pan.locator('.answer a').evaluate_all('a=>a.map(x=>[x.textContent,x.href])'); want=[['Printer 3','http://127.0.0.1:8791/i3'],['Printer (used) 7','http://127.0.0.1:8791/i7']]
