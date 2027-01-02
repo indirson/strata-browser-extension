@@ -4,7 +4,7 @@ A side panel for Brave that connects to the model running in your local Strata a
 
 <img src="docs/panel.png" width="320" alt="The Strata side panel with a message box and three suggested questions">
 
-This is a separate project. It talks to Strata through its local API and contains none of Strata's code.
+This is a separate project. It talks to Strata through its local API. The extension contains none of Strata's code; optional changes to Strata itself are in [`strata-changes`](strata-changes).
 
 ## What it does
 
@@ -17,7 +17,7 @@ This is a separate project. It talks to Strata through its local API and contain
 - **Stay in its own tab group.** The panel shows only on the tab where you opened it.
 - **Add your own shortcuts** in **Settings**. Each saved prompt becomes a button above the message box.
 - **Save chats** so you can search what was said in them, reopen and continue them.
-- **Send chats to the Strata app**, with a button or after every answer. See [below](#chats-in-the-strata-app).
+- **Send chats to the Strata app**, with a button, or keep them in sync both ways. See [below](#chats-in-the-strata-app).
 - **Copy an answer or try again** with the buttons below it. Press **Esc** to stop an answer.
 - **Notify you** when it needs approval or is done while you are on another tab. You can turn this off in **Settings**. If nothing appears, check that your computer allows notifications from your browser. In Windows, that is **Settings → System → Notifications**.
 
@@ -49,15 +49,16 @@ Don't use **Model server port** (usually 18500), which is just below it. That on
 
 ### Chats in the Strata app
 
-**Send to Strata**, in the list of saved chats, adds the open chat to Strata's own chat list. Sending it again updates it there. If you went on with it in Strata, your copy stays and the new one is added beside it.
+**Send to Strata**, in the list of saved chats, adds the open chat to Strata's own chat list. Sending it again updates it there. If both sides got new messages that the other has not seen, both versions are kept as separate chats in Strata.
 
-This needs a version of Strata with **Receive chats**, which is not in the official release yet (0.2.49). With other versions, the button offers a file instead.
+This needs additions to Strata that are not in the official release (0.2.49). [`strata-changes`](strata-changes) explains what they are and how to install or remove them. Without them, the button offers a file instead.
 
 1. In Strata, open **Serving**. Set an API key if there is none, and turn on **Receive chats**.
 2. Put the same key in the extension's **Settings**, in **API key**.
-3. To send every chat by itself, also tick **Send every chat to Strata automatically**. Chats in private windows are left out.
+3. To send every chat by itself, also tick **Keep every chat in sync with the Strata app**. Chats in private windows are left out.
+4. To get back what you write in Strata, turn on **Send them back** under **Serving**. It appears at once in the chat you have open in the panel, and other chats catch up when you open them.
 
-The extension can only add chats. It cannot read, change or delete others in Strata.
+Only the text is synced. The extension can read back only the chats it sent itself. It cannot read, change or delete any other chat in Strata.
 
 ## Page access
 
@@ -107,6 +108,10 @@ There is no build step. Edit the files in `extension`, then click the reload arr
 | `browser.js` | The model's tools and the approval rules |
 | `page.js` | Reads and acts inside a web page, and reads PDFs |
 | `session.js`, `history.js` | Tab groups and saved chats |
+| `common.js` | Settings and the connection to Strata |
+| `markdown.js` | Shows answers and their links safely |
+
+See the [changelog](CHANGELOG.md) for what each version added. Earlier versions can be downloaded under [Tags](https://github.com/indirson/strata-browser-extension/tags).
 
 Run the tests with Strata closed:
 

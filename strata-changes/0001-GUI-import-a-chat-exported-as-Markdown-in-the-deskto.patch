@@ -1,0 +1,425 @@
+From be89846425ac3c69271d4c769aad8aad0fdfe38b Mon Sep 17 00:00:00 2001
+From: indirson <23388813+indirson@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 00:13:40 +0000
+Subject: [PATCH 1/3] [GUI] import a chat exported as Markdown in the desktop
+ app
+
+---
+ app/host/src/components/ChatToolbar.tsx |  3 +-
+ app/host/src/lib/commands.ts            |  3 +-
+ app/host/src/lib/session-export.ts      | 38 +++++++++++++++++++++--
+ app/host/src/lib/store.ts               | 19 +++++++++++-
+ app/host/src/locales/words-ar.json      |  6 +++-
+ app/host/src/locales/words-de.json      |  6 +++-
+ app/host/src/locales/words-en.json      |  6 +++-
+ app/host/src/locales/words-es.json      |  6 +++-
+ app/host/src/locales/words-fr.json      |  6 +++-
+ app/host/src/locales/words-he.json      |  6 +++-
+ app/host/src/locales/words-it.json      |  6 +++-
+ app/host/src/locales/words-ja.json      |  6 +++-
+ app/host/src/locales/words-ko.json      |  6 +++-
+ app/host/src/locales/words-pt.json      |  6 +++-
+ app/host/src/locales/words-ru.json      |  6 +++-
+ app/host/src/locales/words-sv.json      |  6 +++-
+ app/host/src/locales/words-zh.json      |  6 +++-
+ app/host/tests/chat-shortcuts.test.mjs  |  2 +-
+ app/host/tests/session-export.test.mjs  | 41 +++++++++++++++++++++++++
+ 19 files changed, 165 insertions(+), 19 deletions(-)
+
+diff --git a/app/host/src/components/ChatToolbar.tsx b/app/host/src/components/ChatToolbar.tsx
+index 90afdc5..31f7962 100644
+--- a/app/host/src/components/ChatToolbar.tsx
++++ b/app/host/src/components/ChatToolbar.tsx
+@@ -19,7 +19,7 @@ import type { usePerformanceDock } from '../lib/performance-dock';
+ import { messageCodePreviews } from '../lib/file-index';
+ import { previewVersion } from '../lib/preview-merge';
+ import { agentCounts } from '../lib/agents';
+-import { dismissAgent, exportConversation, pushToast, useStore } from '../lib/store';
++import { dismissAgent, exportConversation, pickConversation, pushToast, useStore } from '../lib/store';
+ import { useChatFolder, useEffectiveFolder, folderLabel } from '../lib/chat-folder';
+ import { recordOf, updateHelperRecords, useHelperRecords } from '../lib/helper-records';
+ import { plainFailureText } from '../lib/plain-errors';
+@@ -182,6 +182,7 @@ export function ChatToolbar({ session, languageChoice, performance, chooseChatFo
+       <button role="menuitem" className="menu__item" disabled={!!remote} title={tr(remote ? "API models use their provider’s response settings." : undefined)} onClick={() => { setMenu(false); setSettings(true); }}><Icon name="sliders"/>{tr("Response settings")}</button>
+       <button role="menuitem" className="menu__item" disabled={!session || session.messages.length === 0} onClick={() => { if (session)
+         exportConversation(session); setMenu(false); }}><Icon name="download"/>{tr("Export as Markdown")}</button>
++      <button role="menuitem" className="menu__item" onClick={() => { setMenu(false); pickConversation(); }}><Icon name="file"/>{tr("Import conversation")}</button>
+       <button role="menuitem" className="menu__item" disabled={!session} onClick={() => { if (session)
+         downloadSessionLog(session); setMenu(false); }}><Icon name="download"/>{tr("Download session log")}</button>
+     </FloatingMenu> : null)}
+diff --git a/app/host/src/lib/commands.ts b/app/host/src/lib/commands.ts
+index 4e7a567..a243682 100644
+--- a/app/host/src/lib/commands.ts
++++ b/app/host/src/lib/commands.ts
+@@ -3,7 +3,7 @@ import { bindingFor, bindingEqual, eventBinding, type Binding } from './shortcut
+ import type { IconName } from '../components/ui';
+ import type { Route } from './router';
+ import {
+-  exportConversation, getState, go, newSession, pushToast, resumeNewDraft,
++  exportConversation, getState, go, newSession, pickConversation, pushToast, resumeNewDraft,
+   selectSession, openModelHelp,
+   setFocus, setNavOpen, setPalette, setShortcuts, setSettingsSection,
+   toggleFocus, toggleRail, unloadChatModel,
+@@ -66,6 +66,7 @@ export const APP_COMMANDS: AppCommand[] = [
+   { id: 'monitor', label: 'Open Monitor', group: 'Engine', key: 'm', shift: true, icon: 'activity', palette: false, run: () => go('monitor') },
+   { id: 'focus', label: 'Focus on the conversation', group: 'Session', key: 'f', shift: true, icon: 'chat', run: () => { go('chat', getState().activeSession ?? undefined); toggleFocus(); } },
+   { id: 'export', label: 'Export conversation', hint: 'Download the active conversation as Markdown', keywords: 'save download markdown', group: 'Session', icon: 'download', slash: ['export'], available: () => getState().sessions.some(s => s.id === getState().activeSession && s.messages.length > 0), unavailable: 'Open a conversation with messages first.', run: () => exportConversation() },
++  { id: 'import', label: 'Import conversation', hint: 'Open a chat saved as Markdown as a new chat', keywords: 'load open restore markdown', group: 'Session', icon: 'file', slash: ['import'], run: () => pickConversation() },
+   { id: 'model-help', label: 'Model help', hint: 'Check this computer, choose a model or connect an API', keywords: 'setup install engine download resume', group: 'Model', icon: 'info', slash: ['model-help', 'setup'], run: () => openModelHelp(true) },
+ ];
+ 
+diff --git a/app/host/src/lib/session-export.ts b/app/host/src/lib/session-export.ts
+index d891a03..d2011b4 100644
+--- a/app/host/src/lib/session-export.ts
++++ b/app/host/src/lib/session-export.ts
+@@ -1,6 +1,6 @@
+-/** Portable Unicode-safe Markdown export for active chat sessions. */
++/** Portable Unicode-safe Markdown export for active chat sessions, and the way back. */
+ import { tidyAnswer } from './answer-text';
+-import type { Session } from './types';
++import type { ChatMessage, Session } from './types';
+ 
+ function truncateCharacters(value: string, max: number): string {
+   if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+@@ -45,6 +45,40 @@ export function sessionMarkdown(
+   return parts.join('\n\n');
+ }
+ 
++const ROLES: Record<string, Pick<ChatMessage, 'role' | 'local'>> = {
++  User: { role: 'user' }, Assistant: { role: 'assistant' }, Note: { role: 'assistant', local: true }, System: { role: 'system' },
++};
++const roleOf = (line: string | undefined) => ROLES[/^## (User|Assistant|Note|System)\s*$/.exec(line ?? '')?.[1] ?? ''];
++const nextText = (lines: string[], from: number) => { let i = from; while (i < lines.length && !lines[i].trim()) i++; return i; };
++
++/** The line that closes the code block opened on line `at`, or -1: no code block starts there, or a stopped answer left it open. */
++function codeEnd(lines: string[], at: number): number {
++  const mark = /^\s*(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[at])?.[1];
++  return mark ? lines.findIndex((line, i) => i > at && new RegExp(`^\\s*${mark[0]}{${mark.length},}\\s*$`).test(line)) : -1;
++}
++
++/** Reads a file written by sessionMarkdown. Null when it is not one: speakers are never guessed. */
++export function parseSessionMarkdown(text: string): { title: string; messages: Pick<ChatMessage, 'role' | 'local' | 'content' | 'reasoning'>[] } | null {
++  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
++  const first = nextText(lines, 0), title = /^# (.+)$/.exec(lines[first] ?? '')?.[1].trim();
++  let i = nextText(lines, first + 1);
++  if (!title || !roleOf(lines[i])) return null;
++  const messages = [];
++  while (i < lines.length) {
++    const role = roleOf(lines[i])!;
++    let from = nextText(lines, i + 1), reasoning: string | undefined;
++    if (lines[from] === '<details>' && lines[from + 1] === '<summary>Reasoning</summary>') {
++      const end = lines.indexOf('</details>', from);
++      if (end > 0) { reasoning = lines.slice(from + 2, end).join('\n').trim(); from = nextText(lines, end + 1); }
++    }
++    // A heading inside a code block belongs to the message.
++    for (i = from; i < lines.length && !roleOf(lines[i]); i++) i = Math.max(i, codeEnd(lines, i));
++    const content = lines.slice(from, i).join('\n').trimEnd();
++    if (content || reasoning) messages.push({ ...role, content, ...(reasoning ? { reasoning } : {}) });
++  }
++  return messages.length ? { title, messages } : null;
++}
++
+ export function downloadSessionMarkdown(session: Session, text = sessionMarkdown(session)) {
+   const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+   const link = document.createElement('a');
+diff --git a/app/host/src/lib/store.ts b/app/host/src/lib/store.ts
+index 1d51292..e9fe95e 100644
+--- a/app/host/src/lib/store.ts
++++ b/app/host/src/lib/store.ts
+@@ -25,7 +25,7 @@ import { isProgressiveActivityUpdate } from './work-log';
+ import { approvalNeeded, questionAsked, showNotice, windowInFront, workFinished } from './attention';
+ import { applyGoalFrame, goalNotice, goalOf, loadGoal } from './goal';
+ import { tidyAnswer } from './answer-text';
+-import { downloadSessionMarkdown, sessionMarkdown } from './session-export';
++import { downloadSessionMarkdown, parseSessionMarkdown, sessionMarkdown } from './session-export';
+ import { inWords, modelWords, readLines, sayLines, type AppLine } from './app-lines';
+ import { appendText, mergeDeliverable, readDeliverable, readGroup, readSkills, upsertGroup } from './deliverables';
+ import { applyPlanFrame, applyQueueFrame, loadPlan, loadQueue, planApprove, planDrafts, planNotStarted, planOf, queueMessage } from './plan';
+@@ -2946,6 +2946,23 @@ export function exportConversation(targetSession?: Session | null) {
+   downloadSessionMarkdown(session, text);
+ }
+ 
++/** Opens an exported chat as a new one. The chats that are there stay as they are, and nothing is sent to a model. */
++export async function importConversation(file: File) {
++  const chat = parseSessionMarkdown(await file.text().catch(() => ''));
++  if (!chat) { pushToast('error', 'No saved chat was found in this file', 'Choose a file that was saved with “Export as Markdown”.'); return; }
++  const { id } = newSession(), at = isoNow();
++  patchSession(id, s => ({ ...s, title: chat.title, defaultTitle: false, statsAvailable: false, messages: chat.messages.map(m => ({ ...m, id: uid('m'), at })) }), false);
++  go('chat', id);
++}
++
++export function pickConversation() {
++  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.md,.markdown,text/markdown', hidden: true });
++  input.addEventListener('change', () => { input.remove(); if (input.files?.[0]) void importConversation(input.files[0]); });
++  input.addEventListener('cancel', () => input.remove());
++  document.body.append(input);
++  input.click();
++}
++
+ /* ---------------------------------------------------------------- /loop
+    The scheduler is lib/loop-runner.ts; this is the part that talks to the chat. */
+ 
+diff --git a/app/host/src/locales/words-ar.json b/app/host/src/locales/words-ar.json
+index 3d45158..5db457d 100644
+--- a/app/host/src/locales/words-ar.json
++++ b/app/host/src/locales/words-ar.json
+@@ -1185,5 +1185,9 @@
+   "mmsg95": "تعذّر التحقق من اختيارات المحركات المثبّتة.",
+   "mmsg96": "لا يحتوي جذع GGUF هذا على رأس MTP مدمج؛ استخدم DFly2.1.",
+   "mmsg97": "لم يكتمل تحديث التطبيق",
+-  "mmsg98": "عملية تمت مقاطعتها"
++  "mmsg98": "عملية تمت مقاطعتها",
++  "chatImport1": "استيراد المحادثة",
++  "chatImport2": "فتح محادثة محفوظة بصيغة Markdown كمحادثة جديدة",
++  "chatImport3": "لم يُعثر على محادثة محفوظة في هذا الملف",
++  "chatImport4": "اختر ملفًا حُفظ باستخدام «تصدير بصيغة Markdown»."
+ }
+diff --git a/app/host/src/locales/words-de.json b/app/host/src/locales/words-de.json
+index f0d52e8..a3d1388 100644
+--- a/app/host/src/locales/words-de.json
++++ b/app/host/src/locales/words-de.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "Die ausgewählten installierten Engines konnten nicht geprüft werden.",
+  "mmsg96": "Dieses GGUF-Modell hat keinen integrierten MTP-Kopf; verwenden Sie DFly2.1.",
+  "mmsg97": "Das App-Update wurde nicht abgeschlossen",
+- "mmsg98": "Unterbrochener Vorgang"
++ "mmsg98": "Unterbrochener Vorgang",
++ "chatImport1": "Unterhaltung importieren",
++ "chatImport2": "Einen als Markdown gespeicherten Chat als neuen Chat öffnen",
++ "chatImport3": "In dieser Datei wurde kein gespeicherter Chat gefunden",
++ "chatImport4": "Wählen Sie eine Datei, die mit „Als Markdown exportieren“ gespeichert wurde."
+ }
+diff --git a/app/host/src/locales/words-en.json b/app/host/src/locales/words-en.json
+index 0517fef..b0631a2 100644
+--- a/app/host/src/locales/words-en.json
++++ b/app/host/src/locales/words-en.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "Could not verify the installed engine selections.",
+  "mmsg96": "This GGUF trunk has no built-in MTP head; use DFly2.1.",
+  "mmsg97": "The app update did not finish",
+- "mmsg98": "Interrupted operation"
++ "mmsg98": "Interrupted operation",
++ "chatImport1": "Import conversation",
++ "chatImport2": "Open a chat saved as Markdown as a new chat",
++ "chatImport3": "No saved chat was found in this file",
++ "chatImport4": "Choose a file that was saved with “Export as Markdown”."
+ }
+diff --git a/app/host/src/locales/words-es.json b/app/host/src/locales/words-es.json
+index 2d801d9..be80f22 100644
+--- a/app/host/src/locales/words-es.json
++++ b/app/host/src/locales/words-es.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "No se pudieron verificar las selecciones de motores instalados.",
+  "mmsg96": "Este modelo GGUF no tiene cabezal MTP integrado; usa DFly2.1.",
+  "mmsg97": "La actualización de la aplicación no terminó",
+- "mmsg98": "Operación interrumpida"
++ "mmsg98": "Operación interrumpida",
++ "chatImport1": "Importar conversación",
++ "chatImport2": "Abrir un chat guardado como Markdown en un chat nuevo",
++ "chatImport3": "No se encontró ningún chat guardado en este archivo",
++ "chatImport4": "Elija un archivo guardado con «Exportar como Markdown»."
+ }
+diff --git a/app/host/src/locales/words-fr.json b/app/host/src/locales/words-fr.json
+index 31c65c4..9f8df1a 100644
+--- a/app/host/src/locales/words-fr.json
++++ b/app/host/src/locales/words-fr.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "Impossible de vérifier les sélections de moteurs installés.",
+  "mmsg96": "Ce modèle GGUF n’a pas de tête MTP intégrée ; utilisez DFly2.1.",
+  "mmsg97": "La mise à jour de l’application ne s’est pas terminée",
+- "mmsg98": "Opération interrompue"
++ "mmsg98": "Opération interrompue",
++ "chatImport1": "Importer la conversation",
++ "chatImport2": "Ouvrir une discussion enregistrée en Markdown comme nouvelle discussion",
++ "chatImport3": "Aucune discussion enregistrée dans ce fichier",
++ "chatImport4": "Choisissez un fichier enregistré avec « Exporter en Markdown »."
+ }
+diff --git a/app/host/src/locales/words-he.json b/app/host/src/locales/words-he.json
+index 772f485..b025c50 100644
+--- a/app/host/src/locales/words-he.json
++++ b/app/host/src/locales/words-he.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "לא ניתן היה לאמת את בחירות המנועים המותקנים.",
+  "mmsg96": "למודל GGUF זה אין ראש MTP מובנה; השתמשו ב-DFly2.1.",
+  "mmsg97": "עדכון האפליקציה לא הסתיים",
+- "mmsg98": "פעולה שנקטעה"
++ "mmsg98": "פעולה שנקטעה",
++ "chatImport1": "ייבוא שיחה",
++ "chatImport2": "פתיחת צ׳אט שנשמר כ-Markdown כצ׳אט חדש",
++ "chatImport3": "לא נמצא צ׳אט שמור בקובץ הזה",
++ "chatImport4": "יש לבחור קובץ שנשמר באמצעות „ייצוא כ-Markdown”."
+ }
+diff --git a/app/host/src/locales/words-it.json b/app/host/src/locales/words-it.json
+index 6bb161b..aabaaee 100644
+--- a/app/host/src/locales/words-it.json
++++ b/app/host/src/locales/words-it.json
+@@ -1185,5 +1185,9 @@
+   "mmsg95": "Impossibile verificare le selezioni del motore installate.",
+   "mmsg96": "Questo trunk GGUF non dispone di una testa MTP integrata; usa DFly2.1.",
+   "mmsg97": "L'aggiornamento dell'app non è stato completato",
+-  "mmsg98": "Operazione interrotta"
++  "mmsg98": "Operazione interrotta",
++  "chatImport1": "Importa conversazione",
++  "chatImport2": "Apri una chat salvata in Markdown come nuova chat",
++  "chatImport3": "Nessuna chat salvata trovata in questo file",
++  "chatImport4": "Scegli un file salvato con “Esporta come Markdown”."
+ }
+diff --git a/app/host/src/locales/words-ja.json b/app/host/src/locales/words-ja.json
+index df293ec..53ef137 100644
+--- a/app/host/src/locales/words-ja.json
++++ b/app/host/src/locales/words-ja.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "インストール済みエンジンの選択状態を確認できませんでした。",
+  "mmsg96": "この GGUF 本体には MTP ヘッドが内蔵されていないため、DFly2.1 を使用してください。",
+  "mmsg97": "アプリのアップデートが完了しませんでした",
+- "mmsg98": "中断された操作"
++ "mmsg98": "中断された操作",
++ "chatImport1": "会話をインポート",
++ "chatImport2": "Markdown で保存したチャットを新しいチャットとして開く",
++ "chatImport3": "このファイルに保存されたチャットが見つかりません",
++ "chatImport4": "「Markdown としてエクスポート」で保存したファイルを選んでください。"
+ }
+diff --git a/app/host/src/locales/words-ko.json b/app/host/src/locales/words-ko.json
+index e914bc6..6717fa0 100644
+--- a/app/host/src/locales/words-ko.json
++++ b/app/host/src/locales/words-ko.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "설치된 엔진 선택 상태를 확인할 수 없습니다.",
+  "mmsg96": "이 GGUF 모델 본체에는 내장 MTP 헤드가 없으므로 DFly2.1을 사용하세요.",
+  "mmsg97": "앱 업데이트가 완료되지 않았습니다",
+- "mmsg98": "중단된 작업"
++ "mmsg98": "중단된 작업",
++ "chatImport1": "대화 가져오기",
++ "chatImport2": "Markdown으로 저장한 채팅을 새 채팅으로 열기",
++ "chatImport3": "이 파일에 저장된 채팅이 없습니다",
++ "chatImport4": "“Markdown으로 내보내기”로 저장한 파일을 선택하세요."
+ }
+diff --git a/app/host/src/locales/words-pt.json b/app/host/src/locales/words-pt.json
+index 4381b22..fe273d9 100644
+--- a/app/host/src/locales/words-pt.json
++++ b/app/host/src/locales/words-pt.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "Não foi possível verificar as seleções de motores instalados.",
+  "mmsg96": "Este modelo GGUF não tem cabeça MTP integrada; use DFly2.1.",
+  "mmsg97": "A atualização do aplicativo não foi concluída",
+- "mmsg98": "Operação interrompida"
++ "mmsg98": "Operação interrompida",
++ "chatImport1": "Importar conversa",
++ "chatImport2": "Abrir uma conversa salva em Markdown como nova conversa",
++ "chatImport3": "Nenhuma conversa salva foi encontrada neste arquivo",
++ "chatImport4": "Escolha um arquivo salvo com “Exportar como Markdown”."
+ }
+diff --git a/app/host/src/locales/words-ru.json b/app/host/src/locales/words-ru.json
+index efdae3e..a26ad7d 100644
+--- a/app/host/src/locales/words-ru.json
++++ b/app/host/src/locales/words-ru.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "Не удалось проверить выбор установленных движков.",
+  "mmsg96": "У этой GGUF-модели нет встроенной головы MTP; используйте DFly2.1.",
+  "mmsg97": "Обновление приложения не завершилось",
+- "mmsg98": "Прерванная операция"
++ "mmsg98": "Прерванная операция",
++ "chatImport1": "Импортировать беседу",
++ "chatImport2": "Открыть чат, сохранённый в Markdown, как новый чат",
++ "chatImport3": "В этом файле нет сохранённого чата",
++ "chatImport4": "Выберите файл, сохранённый с помощью «Экспортировать в Markdown»."
+ }
+diff --git a/app/host/src/locales/words-sv.json b/app/host/src/locales/words-sv.json
+index 24328d8..4423e1e 100644
+--- a/app/host/src/locales/words-sv.json
++++ b/app/host/src/locales/words-sv.json
+@@ -1185,5 +1185,9 @@
+   "mmsg95": "Det gick inte att verifiera de valda installerade motorerna.",
+   "mmsg96": "Den här GGUF-huvudmodellen har inget inbyggt MTP-huvud; använd DFly2.1.",
+   "mmsg97": "Appuppdateringen slutfördes inte",
+-  "mmsg98": "Avbruten åtgärd"
++  "mmsg98": "Avbruten åtgärd",
++  "chatImport1": "Importera konversation",
++  "chatImport2": "Öppna en chatt som sparats som Markdown som en ny chatt",
++  "chatImport3": "Ingen sparad chatt hittades i filen",
++  "chatImport4": "Välj en fil som sparats med ”Exportera som Markdown”."
+ }
+diff --git a/app/host/src/locales/words-zh.json b/app/host/src/locales/words-zh.json
+index 40db20f..32a9e19 100644
+--- a/app/host/src/locales/words-zh.json
++++ b/app/host/src/locales/words-zh.json
+@@ -1185,5 +1185,9 @@
+  "mmsg95": "无法验证已安装引擎的选择状态。",
+  "mmsg96": "此 GGUF 模型主体没有内置 MTP 头，请使用 DFly2.1。",
+  "mmsg97": "应用更新未完成",
+- "mmsg98": "操作已中断"
++ "mmsg98": "操作已中断",
++ "chatImport1": "导入对话",
++ "chatImport2": "将保存为 Markdown 的对话作为新对话打开",
++ "chatImport3": "此文件中没有已保存的对话",
++ "chatImport4": "请选择通过“导出为 Markdown”保存的文件。"
+ }
+diff --git a/app/host/tests/chat-shortcuts.test.mjs b/app/host/tests/chat-shortcuts.test.mjs
+index cf1f2c3..c1d7224 100644
+--- a/app/host/tests/chat-shortcuts.test.mjs
++++ b/app/host/tests/chat-shortcuts.test.mjs
+@@ -9,7 +9,7 @@ export const resumeNewDraft = source => source === "command" && testStore.state.
+ export const openModelHelp = open => testStore.calls.push(['help',open]);
+ export const selectSession = id => { testStore.state.activeSession = id; testStore.calls.push(['select',id]); };
+ export const go = (...args) => testStore.calls.push(['go',...args]);
+-export const exportConversation=()=>{},newSession=()=>({id:'new'}),pushToast=()=>{},setFocus=()=>{},setNavOpen=()=>{},setPalette=()=>{},setShortcuts=()=>{},setSettingsSection=()=>{},toggleFocus=()=>{},toggleRail=()=>{},unloadChatModel=()=>{};`, loader: 'js' })); } }] });
++export const exportConversation=()=>{},pickConversation=()=>{},newSession=()=>({id:'new'}),pushToast=()=>{},setFocus=()=>{},setNavOpen=()=>{},setPalette=()=>{},setShortcuts=()=>{},setSettingsSection=()=>{},toggleFocus=()=>{},toggleRail=()=>{},unloadChatModel=()=>{};`, loader: 'js' })); } }] });
+ function harness(overrides={}) {
+   const testStore={state:{theme:'light',sessions:Array.from({length:8},(_,i)=>({id:String(i),messages:[],title:'Chat '+i,updatedAt:`2026-10-${String(10-i).padStart(2,'0')}`})),activeSession:'7'},calls:[]};
+   const module={exports:{}};
+diff --git a/app/host/tests/session-export.test.mjs b/app/host/tests/session-export.test.mjs
+index 52c7569..8f6ad62 100644
+--- a/app/host/tests/session-export.test.mjs
++++ b/app/host/tests/session-export.test.mjs
+@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
+ import { resolve } from 'node:path';
+ import { createRequire } from 'node:module';
+ import { build } from 'esbuild';
++import { profile } from './helpers/two-windows-rig.mjs';
+ 
+ const root = resolve(import.meta.dirname, '..');
+ 
+@@ -71,3 +72,43 @@ test('sessionMarkdown preserves reasoning details blocks, role headings, and err
+   assert.match(toolbar, /exportConversation/);
+   assert.match(toolbar, /tr\("Export as Markdown"\)/);
+ });
++
++const msg = (role, content, more) => ({ id: 'x', at: '', role, content, ...more });
++const roundTrip = messages => lib.parseSessionMarkdown(lib.sessionMarkdown({ title: 'Round trip', messages }));
++
++test('an exported chat is read back message for message', () => {
++  const messages = [
++    { role: 'user', content: 'How do I write a heading?\n\n## Step 1\n\nMy outline' },
++    { role: 'assistant', reasoning: 'A sample:\n\n```\nopen\n\n## User', content: '## Notes\n\n````md\n```\n## User\n\n## Assistant\n```\n````\n\n<details>\n<summary>More</summary>\n\ntext\n\n</details>' },
++    { role: 'assistant', local: true, content: 'Saved snapshot.' },
++    { role: 'user', content: 'Merci 家計簿 🎉' },
++    { role: 'assistant', content: '    indented first line\n\nA stopped answer:\n\n```js\nconst a = 1;' },
++    { role: 'user', content: 'Go on' },
++  ];
++  assert.deepEqual(roundTrip(messages.map(m => msg(m.role, m.content, m))), { title: 'Round trip', messages });
++  const text = lib.sessionMarkdown({ title: 'Round trip', messages });
++  assert.deepEqual(lib.parseSessionMarkdown('\uFEFF' + text.replaceAll('\n', '\r\n')).messages, messages, 'a file saved again by Windows Notepad');
++});
++
++test('a file that is not an exported chat is refused, its speakers are not guessed', () => {
++  for (const text of ['', '# Notes', '# Notes\n\nSome text\n\n## User\n\nHi', '## User\n\nHi', '# Chat\n\n## User\n\n## Assistant', '{"messages":[]}'])
++    assert.equal(lib.parseSessionMarkdown(text), null, JSON.stringify(text));
++});
++
++test('an imported chat is a new saved chat beside the others; a wrong file changes nothing', async t => {
++  const sent = [], { open, store } = await profile(t, { stream: async path => { sent.push(path); } }), w = await open();
++  const { id: old } = w.newSession(); w.renameSession(old, 'Here before');
++  const file = text => ({ text: async () => text });
++  await w.importConversation(file('not a chat'));
++  assert.equal(w.getState().sessions.length, 1); assert.equal(w.said().at(-1), 'No saved chat was found in this file');
++  await w.importConversation({ text: async () => { throw new Error('gone'); } });
++  assert.equal(w.getState().sessions.length, 1);
++  await w.importConversation(file(lib.sessionMarkdown({ title: 'From Brave', messages: [msg('user', 'Hi'), msg('assistant', 'Hello', { reasoning: 'Greet' })] })));
++  await w.flushSessions();
++  const id = w.getState().activeSession, saved = await store.read(id);
++  assert.notEqual(id, old); assert.equal(w.chat(old).title, 'Here before');
++  assert.equal(w.chat(id).title, 'From Brave'); assert.deepEqual(w.rows(id), ['Hi', 'Hello']);
++  assert.match(JSON.stringify(saved), /From Brave.*Hello/);
++  assert.equal(new Set(w.chat(id).messages.map(m => m.id)).size, 2);
++  assert.deepEqual(sent, [], 'nothing goes to the model');
++});

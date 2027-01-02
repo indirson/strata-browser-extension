@@ -1,0 +1,538 @@
+From 0eef1863563075b0e0ad5b1b1e912e435e2eec89 Mon Sep 17 00:00:00 2001
+From: indirson <23388813+indirson@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 02:07:22 +0000
+Subject: [PATCH 2/3] [GUI] Let apps on this computer add chats (POST
+ /v1/chats)
+
+---
+ app/host/server/chat-inbox.mjs     |  61 +++++++++++++++++
+ app/host/server/index.mjs          |  28 ++++++++
+ app/host/server/serving.mjs        |  14 ++++
+ app/host/src/lib/store.ts          |   5 ++
+ app/host/src/lib/types.ts          |   2 +
+ app/host/src/locales/words-ar.json |   5 +-
+ app/host/src/locales/words-de.json |   5 +-
+ app/host/src/locales/words-en.json |   5 +-
+ app/host/src/locales/words-es.json |   5 +-
+ app/host/src/locales/words-fr.json |   5 +-
+ app/host/src/locales/words-he.json |   5 +-
+ app/host/src/locales/words-it.json |   5 +-
+ app/host/src/locales/words-ja.json |   5 +-
+ app/host/src/locales/words-ko.json |   5 +-
+ app/host/src/locales/words-pt.json |   5 +-
+ app/host/src/locales/words-ru.json |   5 +-
+ app/host/src/locales/words-sv.json |   5 +-
+ app/host/src/locales/words-zh.json |   5 +-
+ app/host/src/screens/Serving.tsx   |   8 ++-
+ app/host/tests/chat-inbox.test.mjs | 104 +++++++++++++++++++++++++++++
+ 20 files changed, 273 insertions(+), 14 deletions(-)
+ create mode 100644 app/host/server/chat-inbox.mjs
+ create mode 100644 app/host/tests/chat-inbox.test.mjs
+
+diff --git a/app/host/server/chat-inbox.mjs b/app/host/server/chat-inbox.mjs
+new file mode 100644
+index 0000000..b0cad65
+--- /dev/null
++++ b/app/host/server/chat-inbox.mjs
+@@ -0,0 +1,61 @@
++/**
++ * Chats that another app on this computer hands to the person's library: POST /v1/chats (serving.mjs chatInboxRefusal says who may).
++ *
++ * One way only. The answer names the chat and says what was done; no route here reads, lists or deletes a chat.
++ * A chat that is sent again replaces its earlier copy only while that copy is as it was received: every received message carries an id
++ * made from its own place, role and words, so a copy that went on or was edited in Strata no longer matches, and the new one is kept
++ * beside it.
++ */
++import { createHash } from 'node:crypto';
++
++export const INBOX_BODY_MAX = 16 * 1024 * 1024;
++const MESSAGES_MAX = 4000;
++const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24);
++const messageId = (at, { role, content }) => `in_${hash(at, role, content)}`;
++const refuse = message => { throw Object.assign(new Error(message), { status: 400, code: 'bad-chat' }); };
++
++/** The parts that are used, checked. Anything else an app sends is left out. */
++export function readInboxChat(body) {
++  const { key, title, messages, auto } = body && typeof body === 'object' ? body : {};
++  if (typeof key !== 'string' || !/^[\w-]{1,64}$/.test(key)) refuse('"key" must name the chat: 1 to 64 letters, digits, "-" or "_".');
++  if (!Array.isArray(messages) || !messages.length || messages.length > MESSAGES_MAX) refuse(`"messages" must hold 1 to ${MESSAGES_MAX} messages.`);
++  const turns = messages.map(m => {
++    if (!['user', 'assistant'].includes(m?.role) || typeof m.content !== 'string' || !m.content.trim()) refuse('Each message needs the role "user" or "assistant" and text in "content".');
++    return { role: m.role, content: m.content };
++  });
++  const name = (typeof title === 'string' ? title : '').replace(/\s+/g, ' ').trim();
++  return { key, title: Array.from(name || turns[0].content.replace(/\s+/g, ' ').trim()).slice(0, 120).join(''), messages: turns, auto: auto === true };
++}
++
++/** `busy(id)`: a reply is being written in that chat. `workspace()`: the folder of a new chat. */
++export function createChatInbox({ chats, busy = () => false, workspace = () => '', now = () => new Date().toISOString() }) {
++  let last = Promise.resolve();
++  async function receive(origin, { key, title, messages, auto }) {
++    const base = `in_${hash(String(origin ?? ''), key)}`, idOf = n => (n > 1 ? `${base}-${n}` : base);
++    const used = id => chats.has(id) || chats.deleted(id);
++    let n = 1;
++    while (used(idOf(n + 1))) n++;
++    let id = idOf(n), rev = 0, session = null;
++    if (used(id)) {
++      const saved = chats.has(id) ? JSON.parse(await chats.read(id) ?? 'null') : null;
++      const gone = !saved || !!saved.session.trashedAt;
++      // What the person threw away does not come back by itself.
++      if (gone && auto) return { id: null, status: 'skipped' };
++      const untouched = !gone && !busy(id) && saved.session.messages.every((m, i) => m.id === messageId(i, m));
++      if (untouched) ({ rev, session } = saved); else id = idOf(n + 1);
++    }
++    const old = session?.messages ?? [], at = now();
++    const next = messages.map((m, i) => (old[i]?.id === messageId(i, m) ? old[i] : { id: messageId(i, m), ...m, at }));
++    if (session && next.length === old.length && next.every((m, i) => m === old[i])) return { id, rev, status: 'unchanged' };
++    const chat = session ? { ...session, messages: next, updatedAt: at }
++      : { id, title, defaultTitle: false, createdAt: at, updatedAt: at, messages: next, workspace: workspace(), tokensIn: 0, tokensOut: 0, statsAvailable: false };
++    const saved = await chats.save(id, JSON.stringify(chat), { baseRev: rev });
++    return { id, rev: saved.rev, status: session ? 'updated' : 'created' };
++  }
++  /** One at a time: two sends of one chat must not both see it missing. */
++  return (origin, chat) => {
++    const done = last.then(() => receive(origin, chat));
++    last = done.catch(() => {});
++    return done;
++  };
++}
+diff --git a/app/host/server/index.mjs b/app/host/server/index.mjs
+index cf78165..07974c4 100644
+--- a/app/host/server/index.mjs
++++ b/app/host/server/index.mjs
+@@ -70,6 +70,7 @@ import * as store from './store.mjs';
+ import { createChatRecovery } from './chat-recovery.mjs';
+ import { libraryStartup } from './chat-startup.mjs';
+ import { openChatStore } from './chat-library.mjs';
++import { createChatInbox, INBOX_BODY_MAX, readInboxChat } from './chat-inbox.mjs';
+ import { drainChatStore, storeFailure, validChatId } from './chat-store.mjs';
+ import { busyHelper, createHelperRecords, recordFor, validHelperId } from './chat-helper-records.mjs';
+ import { makePrivateDir } from './private-file.mjs';
+@@ -245,6 +246,10 @@ const trackChatSave = fn => {
+   done.finally(() => inFlightChatSaves.delete(done));
+   return p;
+ };
++const chatInbox = createChatInbox({
++  chats: chatStore, busy: id => agent.isRunning(id) || agent.pendingFor(id).length > 0,
++  workspace: () => store.get().workspaces?.[0]?.path ?? '',
++});
+ const helperRecords = createHelperRecords(chatStore.root);
+ const modelProviders = createModelProviders({ directory: store.DATA_DIR, reads: (connection, model) => readsPicturesByDefault(model, visionProbe.known(connection, model.id)), knownThinks: (connection, modelId) => visionProbe.knownThinks(connection, modelId), knownOutput: (connection, modelId) => visionProbe.knownOutput(connection, modelId), knownContext: (connection, modelId) => visionProbe.knownContext(connection, modelId), changed: value => hub.send('providers', withPictureAnswers(value)) });
+ const imageModels = createImageModels({ dataDir: store.DATA_DIR, modelsDir: () => store.MODELS_DIR, real: models.REAL, changed: value => hub.send('image-models', value) });
+@@ -3388,7 +3393,30 @@ async function openai(req, res, path, method, via) {
+   }
+ }
+ 
++const INBOX_REFUSED = {
++  'off': 'Receiving chats is off. Turn on “Receive chats” under Serving in Strata.',
++  'no-key': 'Receiving chats needs an API key. Set one under Serving in Strata and send it with the chat.',
++};
++/** POST /v1/chats: an app on this computer adds a chat to the library. It cannot read one. */
++async function receiveChat(req, res, method, via) {
++  const refuse = (status, message, code) => json(res, status, { error: { type: 'invalid_request_error', message, param: null, code } });
++  if (method !== 'POST') return refuse(405, 'Chats can only be added here.', 'method_not_allowed');
++  const refused = serving.chatInboxRefusal(req, via);
++  if (refused) return refuse(403, INBOX_REFUSED[refused] ?? 'Chats can only be added by apps on this computer.', refused);
++  const body = await readBody(req, INBOX_BODY_MAX);
++  try {
++    const chat = readInboxChat(body);
++    const result = await trackChatSave(() => chatInbox(req.headers.origin, chat));
++    if (result.status === 'created' || result.status === 'updated') hub.send('chats', { id: result.id, rev: result.rev, from: null });
++    return json(res, 200, { object: 'chat', id: result.id, status: result.status });
++  } catch (e) {
++    const failure = e.code === 'bad-chat' ? e : storeFailure(e);
++    return refuse(failure.status, failure.message, failure.code);
++  }
++}
++
+ async function routeInference(req, res, path, method, via) {
++  if (path === '/v1/chats') return receiveChat(req, res, method, via);
+   const maxBody = inferenceBodyLimit();
+   const lazyList = typeof native.lazyModels === 'function' ? native.lazyModels() : [];
+   const servingSnap = serving.state();
+diff --git a/app/host/server/serving.mjs b/app/host/server/serving.mjs
+index 8f25700..d11d4bb 100644
+--- a/app/host/server/serving.mjs
++++ b/app/host/server/serving.mjs
+@@ -94,6 +94,7 @@ export function state() {
+       : 120_000,
+     mcpTools: Array.isArray(s.serving?.mcpTools) ? [...s.serving.mcpTools] : [],
+     trustedOrigins: Array.isArray(s.serving?.trustedOrigins) ? [...s.serving.trustedOrigins] : [],
++    receiveChats: s.serving?.receiveChats === true,
+   };
+ }
+ 
+@@ -111,6 +112,7 @@ export function patch(body) {
+   else if (typeof body.apiKey === 'string' && body.apiKey.trim()) serving.apiKey = body.apiKey.trim();
+   else if (body.generateKey) serving.apiKey = `sk-strata-${randomBytes(12).toString('hex')}`;
+   if (typeof body.pauseServing === 'boolean') serving.pauseServing = body.pauseServing;
++  if (typeof body.receiveChats === 'boolean') serving.receiveChats = body.receiveChats;
+   if (typeof body.hotSwitchModels === 'boolean') serving.hotSwitchModels = body.hotSwitchModels;
+   if (body.hotSwitchTimeoutMs !== undefined) {
+     const ms = Number(body.hotSwitchTimeoutMs);
+@@ -173,6 +175,18 @@ export function mcpToolsRefusal(req, via, model) {
+   if (!Array.isArray(on) || typeof model !== 'string' || !on.includes(model)) return 'off';
+   return null;
+ }
++/**
++ * May this API request add a chat to the person's library (chat-inbox.mjs)? The guards of mcpToolsRefusal, and the person's own switch in
++ * Serving (default off). A browser extension may: no web site can send its origin.
++ */
++export function chatInboxRefusal(req, via) {
++  if (via !== 'app') return 'listener';
++  if (!isLoopbackAddress(req?.socket?.remoteAddress)) return 'not-loopback';
++  const origin = req.headers?.origin;
++  if (origin !== undefined && !/^[a-z][a-z0-9+.-]*-extension:\/\/[\w-]+$/i.test(origin) && foreignOrigin(origin)) return 'foreign-origin';
++  if (!getStore().serving?.apiKey || !authorized(req)) return 'no-key';
++  return getStore().serving?.receiveChats === true ? null : 'off';
++}
+ export const mcpToolsAllowed = (req, via, model) => mcpToolsRefusal(req, via, model) === null;
+ 
+ /**
+diff --git a/app/host/src/lib/store.ts b/app/host/src/lib/store.ts
+index e9fe95e..610d51b 100644
+--- a/app/host/src/lib/store.ts
++++ b/app/host/src/lib/store.ts
+@@ -1518,6 +1518,11 @@ export async function setMcpTools(model: string, on: boolean) {
+   receiveServing(await api.patch<ServingState>('/api/serving', mcpToolsPatch(model, on)));
+ }
+ 
++/** Whether apps on this computer that have the API key may add chats to the library. */
++export async function setReceiveChats(on: boolean) {
++  receiveServing(await api.patch<ServingState>('/api/serving', { receiveChats: on }));
++}
++
+ export async function pauseServing(paused: boolean) {
+   receiveServing(await api.patch<ServingState>('/api/serving', { pauseServing: paused }));
+ }
+diff --git a/app/host/src/lib/types.ts b/app/host/src/lib/types.ts
+index 1aa4544..c355b41 100644
+--- a/app/host/src/lib/types.ts
++++ b/app/host/src/lib/types.ts
+@@ -283,6 +283,8 @@ export interface ServingState {
+   mcpTools?: string[];
+   /** Origins of pages that may use /v1 without an API key besides the app's own (no UI; PATCH /api/serving). */
+   trustedOrigins?: string[];
++  /** Apps on this computer that have the API key may add chats to the library (off by default). */
++  receiveChats?: boolean;
+ }
+ 
+ export interface MonitorSample {
+diff --git a/app/host/src/locales/words-ar.json b/app/host/src/locales/words-ar.json
+index 5db457d..3c89cbd 100644
+--- a/app/host/src/locales/words-ar.json
++++ b/app/host/src/locales/words-ar.json
+@@ -1189,5 +1189,8 @@
+   "chatImport1": "استيراد المحادثة",
+   "chatImport2": "فتح محادثة محفوظة بصيغة Markdown كمحادثة جديدة",
+   "chatImport3": "لم يُعثر على محادثة محفوظة في هذا الملف",
+-  "chatImport4": "اختر ملفًا حُفظ باستخدام «تصدير بصيغة Markdown»."
++  "chatImport4": "اختر ملفًا حُفظ باستخدام «تصدير بصيغة Markdown».",
++ "chatInbox1": "استقبال المحادثات",
++ "chatInbox2": "يمكن للتطبيقات على هذا الكمبيوتر التي لديها مفتاح API إضافة محادثات إلى قائمتك. ولا يمكنها قراءة محادثاتك.",
++ "chatInbox3": "عيّن مفتاح API لاستخدام هذا."
+ }
+diff --git a/app/host/src/locales/words-de.json b/app/host/src/locales/words-de.json
+index a3d1388..caa895c 100644
+--- a/app/host/src/locales/words-de.json
++++ b/app/host/src/locales/words-de.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "Unterhaltung importieren",
+  "chatImport2": "Einen als Markdown gespeicherten Chat als neuen Chat öffnen",
+  "chatImport3": "In dieser Datei wurde kein gespeicherter Chat gefunden",
+- "chatImport4": "Wählen Sie eine Datei, die mit „Als Markdown exportieren“ gespeichert wurde."
++ "chatImport4": "Wählen Sie eine Datei, die mit „Als Markdown exportieren“ gespeichert wurde.",
++ "chatInbox1": "Chats empfangen",
++ "chatInbox2": "Apps auf diesem Computer, die den API-Schlüssel haben, können Chats zu Ihrer Liste hinzufügen. Ihre Chats lesen können sie nicht.",
++ "chatInbox3": "Legen Sie dafür einen API-Schlüssel fest."
+ }
+diff --git a/app/host/src/locales/words-en.json b/app/host/src/locales/words-en.json
+index b0631a2..3f221bc 100644
+--- a/app/host/src/locales/words-en.json
++++ b/app/host/src/locales/words-en.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "Import conversation",
+  "chatImport2": "Open a chat saved as Markdown as a new chat",
+  "chatImport3": "No saved chat was found in this file",
+- "chatImport4": "Choose a file that was saved with “Export as Markdown”."
++ "chatImport4": "Choose a file that was saved with “Export as Markdown”.",
++ "chatInbox1": "Receive chats",
++ "chatInbox2": "Apps on this computer that have the API key can add chats to your list. They cannot read your chats.",
++ "chatInbox3": "Set an API key to use this."
+ }
+diff --git a/app/host/src/locales/words-es.json b/app/host/src/locales/words-es.json
+index be80f22..2f91977 100644
+--- a/app/host/src/locales/words-es.json
++++ b/app/host/src/locales/words-es.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "Importar conversación",
+  "chatImport2": "Abrir un chat guardado como Markdown en un chat nuevo",
+  "chatImport3": "No se encontró ningún chat guardado en este archivo",
+- "chatImport4": "Elija un archivo guardado con «Exportar como Markdown»."
++ "chatImport4": "Elija un archivo guardado con «Exportar como Markdown».",
++ "chatInbox1": "Recibir chats",
++ "chatInbox2": "Las aplicaciones de este equipo que tengan la clave de API pueden añadir chats a su lista. No pueden leer sus chats.",
++ "chatInbox3": "Defina una clave de API para usar esto."
+ }
+diff --git a/app/host/src/locales/words-fr.json b/app/host/src/locales/words-fr.json
+index 9f8df1a..a24d362 100644
+--- a/app/host/src/locales/words-fr.json
++++ b/app/host/src/locales/words-fr.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "Importer la conversation",
+  "chatImport2": "Ouvrir une discussion enregistrée en Markdown comme nouvelle discussion",
+  "chatImport3": "Aucune discussion enregistrée dans ce fichier",
+- "chatImport4": "Choisissez un fichier enregistré avec « Exporter en Markdown »."
++ "chatImport4": "Choisissez un fichier enregistré avec « Exporter en Markdown ».",
++ "chatInbox1": "Recevoir des discussions",
++ "chatInbox2": "Les applications de cet ordinateur qui ont la clé API peuvent ajouter des discussions à votre liste. Elles ne peuvent pas lire vos discussions.",
++ "chatInbox3": "Définissez une clé API pour utiliser cette fonction."
+ }
+diff --git a/app/host/src/locales/words-he.json b/app/host/src/locales/words-he.json
+index b025c50..9e0c7aa 100644
+--- a/app/host/src/locales/words-he.json
++++ b/app/host/src/locales/words-he.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "ייבוא שיחה",
+  "chatImport2": "פתיחת צ׳אט שנשמר כ-Markdown כצ׳אט חדש",
+  "chatImport3": "לא נמצא צ׳אט שמור בקובץ הזה",
+- "chatImport4": "יש לבחור קובץ שנשמר באמצעות „ייצוא כ-Markdown”."
++ "chatImport4": "יש לבחור קובץ שנשמר באמצעות „ייצוא כ-Markdown”.",
++ "chatInbox1": "קבלת צ׳אטים",
++ "chatInbox2": "יישומים במחשב הזה שיש להם את מפתח ה-API יכולים להוסיף צ׳אטים לרשימה שלך. הם לא יכולים לקרוא את הצ׳אטים שלך.",
++ "chatInbox3": "יש להגדיר מפתח API כדי להשתמש בזה."
+ }
+diff --git a/app/host/src/locales/words-it.json b/app/host/src/locales/words-it.json
+index aabaaee..3ebbb08 100644
+--- a/app/host/src/locales/words-it.json
++++ b/app/host/src/locales/words-it.json
+@@ -1189,5 +1189,8 @@
+   "chatImport1": "Importa conversazione",
+   "chatImport2": "Apri una chat salvata in Markdown come nuova chat",
+   "chatImport3": "Nessuna chat salvata trovata in questo file",
+-  "chatImport4": "Scegli un file salvato con “Esporta come Markdown”."
++  "chatImport4": "Scegli un file salvato con “Esporta come Markdown”.",
++ "chatInbox1": "Ricevi chat",
++ "chatInbox2": "Le app su questo computer che hanno la chiave API possono aggiungere chat al tuo elenco. Non possono leggere le tue chat.",
++ "chatInbox3": "Imposta una chiave API per usare questa funzione."
+ }
+diff --git a/app/host/src/locales/words-ja.json b/app/host/src/locales/words-ja.json
+index 53ef137..77954a7 100644
+--- a/app/host/src/locales/words-ja.json
++++ b/app/host/src/locales/words-ja.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "会話をインポート",
+  "chatImport2": "Markdown で保存したチャットを新しいチャットとして開く",
+  "chatImport3": "このファイルに保存されたチャットが見つかりません",
+- "chatImport4": "「Markdown としてエクスポート」で保存したファイルを選んでください。"
++ "chatImport4": "「Markdown としてエクスポート」で保存したファイルを選んでください。",
++ "chatInbox1": "チャットを受け取る",
++ "chatInbox2": "API キーを持つこのコンピューター上のアプリは、チャットを一覧に追加できます。チャットを読むことはできません。",
++ "chatInbox3": "使用するには API キーを設定してください。"
+ }
+diff --git a/app/host/src/locales/words-ko.json b/app/host/src/locales/words-ko.json
+index 6717fa0..a0b58ef 100644
+--- a/app/host/src/locales/words-ko.json
++++ b/app/host/src/locales/words-ko.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "대화 가져오기",
+  "chatImport2": "Markdown으로 저장한 채팅을 새 채팅으로 열기",
+  "chatImport3": "이 파일에 저장된 채팅이 없습니다",
+- "chatImport4": "“Markdown으로 내보내기”로 저장한 파일을 선택하세요."
++ "chatImport4": "“Markdown으로 내보내기”로 저장한 파일을 선택하세요.",
++ "chatInbox1": "채팅 받기",
++ "chatInbox2": "API 키가 있는 이 컴퓨터의 앱은 목록에 채팅을 추가할 수 있습니다. 채팅을 읽을 수는 없습니다.",
++ "chatInbox3": "사용하려면 API 키를 설정하세요."
+ }
+diff --git a/app/host/src/locales/words-pt.json b/app/host/src/locales/words-pt.json
+index fe273d9..5f2fdb1 100644
+--- a/app/host/src/locales/words-pt.json
++++ b/app/host/src/locales/words-pt.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "Importar conversa",
+  "chatImport2": "Abrir uma conversa salva em Markdown como nova conversa",
+  "chatImport3": "Nenhuma conversa salva foi encontrada neste arquivo",
+- "chatImport4": "Escolha um arquivo salvo com “Exportar como Markdown”."
++ "chatImport4": "Escolha um arquivo salvo com “Exportar como Markdown”.",
++ "chatInbox1": "Receber conversas",
++ "chatInbox2": "Os aplicativos neste computador que têm a chave de API podem adicionar conversas à sua lista. Eles não podem ler suas conversas.",
++ "chatInbox3": "Defina uma chave de API para usar isto."
+ }
+diff --git a/app/host/src/locales/words-ru.json b/app/host/src/locales/words-ru.json
+index a26ad7d..e6424b7 100644
+--- a/app/host/src/locales/words-ru.json
++++ b/app/host/src/locales/words-ru.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "Импортировать беседу",
+  "chatImport2": "Открыть чат, сохранённый в Markdown, как новый чат",
+  "chatImport3": "В этом файле нет сохранённого чата",
+- "chatImport4": "Выберите файл, сохранённый с помощью «Экспортировать в Markdown»."
++ "chatImport4": "Выберите файл, сохранённый с помощью «Экспортировать в Markdown».",
++ "chatInbox1": "Принимать чаты",
++ "chatInbox2": "Приложения на этом компьютере, у которых есть ключ API, могут добавлять чаты в ваш список. Читать ваши чаты они не могут.",
++ "chatInbox3": "Чтобы использовать это, задайте ключ API."
+ }
+diff --git a/app/host/src/locales/words-sv.json b/app/host/src/locales/words-sv.json
+index 4423e1e..d25e0cf 100644
+--- a/app/host/src/locales/words-sv.json
++++ b/app/host/src/locales/words-sv.json
+@@ -1189,5 +1189,8 @@
+   "chatImport1": "Importera konversation",
+   "chatImport2": "Öppna en chatt som sparats som Markdown som en ny chatt",
+   "chatImport3": "Ingen sparad chatt hittades i filen",
+-  "chatImport4": "Välj en fil som sparats med ”Exportera som Markdown”."
++  "chatImport4": "Välj en fil som sparats med ”Exportera som Markdown”.",
++ "chatInbox1": "Ta emot chattar",
++ "chatInbox2": "Appar på den här datorn som har API-nyckeln kan lägga till chattar i din lista. De kan inte läsa dina chattar.",
++ "chatInbox3": "Ange en API-nyckel för att använda detta."
+ }
+diff --git a/app/host/src/locales/words-zh.json b/app/host/src/locales/words-zh.json
+index 32a9e19..aedb984 100644
+--- a/app/host/src/locales/words-zh.json
++++ b/app/host/src/locales/words-zh.json
+@@ -1189,5 +1189,8 @@
+  "chatImport1": "导入对话",
+  "chatImport2": "将保存为 Markdown 的对话作为新对话打开",
+  "chatImport3": "此文件中没有已保存的对话",
+- "chatImport4": "请选择通过“导出为 Markdown”保存的文件。"
++ "chatImport4": "请选择通过“导出为 Markdown”保存的文件。",
++ "chatInbox1": "接收聊天",
++ "chatInbox2": "此电脑上拥有 API 密钥的应用可以将聊天添加到您的列表中，但无法读取您的聊天。",
++ "chatInbox3": "设置 API 密钥后即可使用。"
+ }
+diff --git a/app/host/src/screens/Serving.tsx b/app/host/src/screens/Serving.tsx
+index 08ba904..ef2c479 100644
+--- a/app/host/src/screens/Serving.tsx
++++ b/app/host/src/screens/Serving.tsx
+@@ -16,7 +16,7 @@ import { nativeRouting, refreshNative, useNative } from '../lib/native';
+ import { deviceLabel, instanceLabel } from '../lib/runtime-models';
+ import { servingReach } from '../lib/serving-reach';
+ import {
+-  go, pauseServing, refreshServing, setCloudflare, setHotSwitchModels, setLocalSharing, setMcpTools, setServingAccess, useStore,
++  go, pauseServing, refreshServing, setCloudflare, setHotSwitchModels, setLocalSharing, setMcpTools, setReceiveChats, setServingAccess, useStore,
+ } from '../lib/store';
+ import type { RuntimeModel } from '../lib/types';
+ 
+@@ -234,6 +234,12 @@ export function ServingScreen() {
+               onClick={() => void operation(() => setHotSwitchModels(!serving.hotSwitchModels), 'hotswitch')}>
+               {tr('Auto-switch models')} · {serving.hotSwitchModels ? tr('On') : tr('Off')}
+             </Btn>
++            <Btn size="sm" variant={serving.receiveChats && access.apiKeySet ? 'primary' : 'ghost'} aria-pressed={!!serving.receiveChats && access.apiKeySet}
++              disabled={pending || !access.apiKeySet}
++              title={access.apiKeySet ? tr('Apps on this computer that have the API key can add chats to your list. They cannot read your chats.') : tr('Set an API key to use this.')}
++              onClick={() => void operation(() => setReceiveChats(!serving.receiveChats), 'receive')}>
++              {tr('Receive chats')} · {serving.receiveChats && access.apiKeySet ? tr('On') : tr('Off')}
++            </Btn>
+             {loaded && <Btn size="sm" icon="tool" variant="ghost" disabled={pending} onClick={() => open('tools')}>
+               {tr('Local tools')} · {toolsOn ? tr('On') : tr('Off')}{multipleModels && !!toolsOn && ' (' + toolsOn + '/' + available.length + ')'}
+             </Btn>}
+diff --git a/app/host/tests/chat-inbox.test.mjs b/app/host/tests/chat-inbox.test.mjs
+new file mode 100644
+index 0000000..c127000
+--- /dev/null
++++ b/app/host/tests/chat-inbox.test.mjs
+@@ -0,0 +1,104 @@
++// POST /v1/chats: an app on this computer adds a chat to the person's library. It is one way, it needs the API key and the person's switch,
++// and a chat that the person went on with, edited or threw away in Strata is never overwritten or brought back.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { mkdtempSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++
++const home = mkdtempSync(join(tmpdir(), 'strata-inbox-'));
++process.env.STRATA_HOME = home;
++const serving = await import('../server/serving.mjs');
++const { createChatInbox, readInboxChat } = await import('../server/chat-inbox.mjs');
++const { openChatStore } = await import('../server/chat-library.mjs');
++const chats = await openChatStore({ dir: join(home, 'library'), privateDir() {} });
++test.after(async () => { await chats.close(); try { rmSync(home, { recursive: true, force: true }); } catch { /* temp folder */ } });
++
++const KEY = 'sk-strata-test-key', EXT = 'chrome-extension://abcdefghijklmnop';
++const req = ({ address = '127.0.0.1', origin = EXT, key = KEY } = {}) => ({ socket: { remoteAddress: address }, headers: { ...(origin === undefined ? {} : { origin }), ...(key ? { authorization: `Bearer ${key}` } : {}) } });
++const turns = (...words) => words.map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content }));
++const inbox = createChatInbox({ chats, workspace: () => 'C:/work' });
++const send = (key, words, more = {}) => inbox(EXT, readInboxChat({ key, title: 'Chairs', messages: turns(...words), ...more }));
++const stored = async id => JSON.parse(await chats.read(id));
++const said = async id => (await stored(id)).session.messages.map(m => m.content);
++
++test('off until the person turns it on, and only with the API key, from this computer', () => {
++  serving.init({ send() {} }, { port: 8080, host: '127.0.0.1' });
++  serving.patch({ apiKey: KEY });
++  assert.equal(serving.state().receiveChats, false);
++  assert.equal(serving.chatInboxRefusal(req(), 'app'), 'off');
++  serving.patch({ receiveChats: true });
++  assert.equal(serving.chatInboxRefusal(req(), 'app'), null);
++  assert.equal(serving.chatInboxRefusal({ ...req(), headers: { authorization: `Bearer ${KEY}` } }, 'app'), null);
++  assert.equal(serving.chatInboxRefusal(req(), 'share'), 'listener');
++  assert.equal(serving.chatInboxRefusal(req(), 'tunnel'), 'listener');
++  assert.equal(serving.chatInboxRefusal(req({ address: '192.168.1.5' }), 'app'), 'not-loopback');
++  for (const origin of ['https://evil.example', 'http://127.0.0.1.evil.example', 'null', '', 'https://chrome-extension', 'chrome-extension://a/../https://evil.example'])
++    assert.equal(serving.chatInboxRefusal(req({ origin }), 'app'), 'foreign-origin', origin);
++  for (const key of [null, 'sk-strata-wrong']) assert.equal(serving.chatInboxRefusal(req({ key }), 'app'), 'no-key');
++  serving.patch({ apiKey: null });
++  assert.equal(serving.chatInboxRefusal(req({ key: null }), 'app'), 'no-key');
++});
++
++test('a sent chat is new, grows when it is sent again, and the same one changes nothing', async () => {
++  const first = await send('a', ['Find chairs', 'Here are two.']);
++  assert.equal(first.status, 'created');
++  const { session } = await stored(first.id);
++  assert.deepEqual([session.title, session.workspace, session.defaultTitle], ['Chairs', 'C:/work', false]);
++  assert.deepEqual(session.messages.map(m => m.role), ['user', 'assistant']);
++  assert.equal((await send('a', ['Find chairs', 'Here are two.'])).status, 'unchanged');
++  const more = await send('a', ['Find chairs', 'Here are two.', 'Cheaper?', 'This one.']);
++  assert.deepEqual([more.status, more.id], ['updated', first.id]);
++  assert.equal((await stored(first.id)).session.messages[0].at, session.messages[0].at);
++  // "Try again" in the app gives another last answer
++  assert.deepEqual(await send('a', ['Find chairs', 'Here are three.']).then(r => [r.status, r.id]), ['updated', first.id]);
++  assert.deepEqual(await said(first.id), ['Find chairs', 'Here are three.']);
++});
++
++test('a title the person gave stays; a chat that went on in Strata stays, and the sent one is kept beside it', async () => {
++  const { id } = await send('b', ['One', 'Two']);
++  const edit = async change => { const { rev, session } = await stored(id); change(session); await chats.save(id, JSON.stringify(session), { baseRev: rev }); };
++  await edit(s => { s.title = 'My name for it'; s.lastReadAt = '2027-01-01T00:00:00.000Z'; });
++  assert.equal((await send('b', ['One', 'Two', 'Three'])).id, id);
++  assert.equal((await stored(id)).session.title, 'My name for it');
++  await edit(s => { s.messages.push({ id: 'm1', role: 'assistant', content: 'Written in Strata', at: s.updatedAt }); });
++  const beside = await send('b', ['One', 'Two', 'Three', 'Four'], { auto: true });
++  assert.equal(beside.status, 'created'); assert.notEqual(beside.id, id);
++  assert.deepEqual(await said(id), ['One', 'Two', 'Three', 'Written in Strata']);
++  assert.deepEqual(await send('b', ['One', 'Two', 'Three', 'Four', 'Five'], { auto: true }).then(r => [r.status, r.id]), ['updated', beside.id]);
++});
++
++test('an edited message and a running reply count as gone on', async () => {
++  const { id } = await send('c', ['One', 'Two']);
++  const { rev, session } = await stored(id);
++  session.messages[0].content = 'One, edited';
++  await chats.save(id, JSON.stringify(session), { baseRev: rev });
++  assert.notEqual((await send('c', ['One', 'Two', 'Three'])).id, id);
++  const d = await send('d', ['One']);
++  const live = createChatInbox({ chats, busy: x => x === d.id });
++  assert.notEqual((await live(EXT, readInboxChat({ key: 'd', messages: turns('One', 'Two') }))).id, d.id);
++});
++
++test('what was deleted or moved to Trash does not come back by itself, only when the person sends it again', async () => {
++  const gone = await send('e', ['One']), trashed = await send('f', ['One']);
++  await chats.remove(gone.id, { baseRev: chats.rev(gone.id) });
++  await chats.trash(trashed.id, { baseRev: chats.rev(trashed.id), restore: false });
++  for (const [key, before] of [['e', gone], ['f', trashed]]) {
++    assert.deepEqual(await send(key, ['One', 'Two'], { auto: true }), { id: null, status: 'skipped' });
++    const again = await send(key, ['One', 'Two']);
++    assert.equal(again.status, 'created'); assert.notEqual(again.id, before.id);
++  }
++});
++
++test('two sends at once make one chat, and two apps with the same key do not share one', async () => {
++  const both = await Promise.all([send('g', ['One']), send('g', ['One', 'Two'])]);
++  assert.equal(both[0].id, both[1].id);
++  assert.notEqual((await inbox('chrome-extension://other', readInboxChat({ key: 'g', messages: turns('One') }))).id, both[0].id);
++});
++
++test('only plain turns are taken', () => {
++  for (const body of [null, {}, { key: '../x', messages: turns('a') }, { key: 'x', messages: [] }, { key: 'x', messages: [{ role: 'system', content: 'a' }] }, { key: 'x', messages: [{ role: 'user', content: ' ' }] }, { key: 'x', messages: [{ role: 'user', content: {} }] }])
++    assert.throws(() => readInboxChat(body), { code: 'bad-chat' });
++  const chat = readInboxChat({ key: 'x', messages: [{ role: 'user', content: 'Hello\nthere', photos: ['x'], id: 'y' }], archived: true });
++  assert.deepEqual(chat, { key: 'x', title: 'Hello there', messages: [{ role: 'user', content: 'Hello\nthere' }], auto: false });
++});

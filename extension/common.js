@@ -8,7 +8,7 @@ export const DEFAULTS = {
   approval: 'risky',
   language: 'English',
   notify: true,
-  sendChats: false, // hand every chat to the Strata app
+  sendChats: false, // keep every chat in sync with the Strata app
   shortcuts: [], // the person's own prompts: { name, prompt }
   mode: 'read'
 };
@@ -47,13 +47,18 @@ export async function api(settings, path, options = {}) {
 }
 
 /**
- * Add a chat to the Strata app's own list. Strata takes it only with its API key and while “Receive chats” is on there, and it
- * never gives a chat back. `auto`: not asked for by a click, so a chat deleted in Strata stays deleted.
+ * Add a chat to the Strata app's own list. Strata takes it only with its API key and while “Receive chats” is on there.
+ * `auto`: not asked for by a click, so a chat deleted in Strata stays deleted. `base`: the version of it this browser has seen.
  */
-export async function giveChat(settings, key, { title, turns }, auto = false) {
-  const body = JSON.stringify({ key, title, auto, messages: turns.map(t => ({ role: t.role, content: t.text })) });
+export async function giveChat(settings, key, { title, turns }, { auto = false, base } = {}) {
+  const body = JSON.stringify({ key, title, auto, base, messages: turns.map(t => ({ role: t.role, content: t.text })) });
   const res = await api(settings, '/chats', { method: 'POST', body, signal: AbortSignal.timeout(20000) });
-  return (await res.json()).status;
+  return res.json();
+}
+/** This extension's own chat as it is in Strata, as soon as it differs from the `seen` state. Needs “Send them back” in Strata. A POST, because the browser leaves the extension's origin out of a GET, and Strata goes by it. */
+export async function readBack(settings, key, seen, signal) {
+  const res = await api(settings, `/chats/${key}`, { method: 'POST', body: JSON.stringify({ seen, wait: 25 }), signal: AbortSignal.any([signal, AbortSignal.timeout(40000)]) });
+  return res.json();
 }
 
 export async function listModels(settings) {

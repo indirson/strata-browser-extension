@@ -129,6 +129,26 @@ try:
       n=len(given()); ask('ALONG private','chat'); time.sleep(.4); ok('nothing is sent '+name,len(given())==n)
       J("chrome.tabs.get=realGet; document.getElementById('mode').dispatchEvent(new Event('change'))"); time.sleep(.2)
     ask('ALONG again','chat'); time.sleep(.4); ok('and sent again after that',len(given())==n+1)
+    # what the person writes in the Strata app comes back
+    J("chrome.storage.local.set({apiKey:'test'})"); time.sleep(.5); said=lambda: pan.locator('#log').inner_text(); app=lambda p: web('/app/'+p)
+    def soon(f):
+      t=time.time()
+      while time.time()-t<4:
+        if f(): return time.time()-t
+        time.sleep(.02)
+      return 99
+    app('add/FROMAPP'); t=soon(lambda: 'Re: FROMAPP' in said()); pan.screenshot(path='sync.png'); ok('an answer from Strata appears at once',t<1); print('came back after %.2f s'%t)
+    n=len(given()); time.sleep(.5); ok('and is not sent back again',len(given())==n)
+    ask('ALONG after that','chat'); time.sleep(.4); x=given()[-1]; ok('both go on in one chat','Re: FROMAPP' in str(x['messages']) and 'ALONG after that' in str(x['messages']) and bool(x['base']))
+    app('writing/on'); ok('told that Strata is writing',soon(lambda: 'Strata is writing' in said())<1); app('writing/off'); ok('until it is done',soon(lambda: 'Strata is writing' not in said())<1)
+    app('redo/ANOTHER'); ok('a changed answer is changed here too',soon(lambda: 'ANOTHER' in said())<1)
+    J("document.getElementById('new').click()"); time.sleep(.3); app('add/LATER'); time.sleep(.3); ok('a new chat is not touched','LATER' not in said())
+    J("document.getElementById('chats').click()"); time.sleep(.3); pan.locator('#list .open').first.click(); ok('it is there when the chat is opened again',soon(lambda: 'Re: LATER' in said())<1)
+    web('/inbox/403'); ask('ALONG lost','chat'); time.sleep(.3); app('add/BOTHSIDES'); time.sleep(.5); ok('nothing of this side is lost','ALONG lost' in said() and 'BOTHSIDES' not in said()); web('/inbox/200')
+    # Strata was closed while this side went on: it catches up
+    J("document.getElementById('new').click()"); time.sleep(.3); ask('ALONG first','chat'); time.sleep(.4); web('/inbox/403'); ask('ALONG while closed','chat'); time.sleep(.3); web('/inbox/200'); pan.reload(); pan.wait_for_selector('.dot.on')
+    ok('catches up when Strata is back',soon(lambda: 'ALONG while closed' in str(given()[-1]['messages']))<2)
+    J("chrome.storage.local.set({apiKey:''})"); time.sleep(.3)
     J("chrome.storage.local.set({sendChats:false})"); time.sleep(.2); J("document.getElementById('new').click()"); time.sleep(.2); J("document.getElementById('chats').click()"); time.sleep(.3)
     o=c.new_page(); o.set_viewport_size({'width':800,'height':900}); o.goto(f'chrome-extension://{eid}/options.html'); o.click('#test'); o.wait_for_timeout(500); ok('options test','Connected' in o.inner_text('#status')); 
     o.fill('#baseUrl','http://evil.com'); o.click('button[type=submit]'); ok('remote address refused','must start' in o.inner_text('#status')); o.screenshot(path='5.png')

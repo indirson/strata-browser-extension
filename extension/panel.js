@@ -1,8 +1,8 @@
-import { api, connectTo, getSettings, giveChat } from './common.js';
+import { api, connectTo, getSettings, giveChat, readBack } from './common.js';
 import { ACT_TOOLS, Browser, readable, READ_TOOLS, siteName } from './browser.js';
 import { linked, render, usedLinks } from './markdown.js';
 import { groupTabs, sessionFor } from './session.js';
-import { asText, chatTexts, deleteChats, forStrata, listChats, loadChat, saveChat, turnsOf } from './history.js';
+import { asText, chatTexts, deleteChats, digest, forStrata, getSync, listChats, loadChat, saveChat, setSync, turnsOf, withTurns } from './history.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
@@ -344,14 +344,73 @@ async function save() {
   if (messages.length && currentTab && !currentTab.incognito) await saveChat(chatId, messages, siteName(currentTab.url)).catch(console.error);
 }
 
-/** Hand the chat to the Strata app after every answer, when the person chose that in Settings. A problem is told once, not after every answer. */
+/* ---- In sync with the Strata app ---- */
 let giving = Promise.resolve(), giveProblem = '';
+const give = async (id, chat, auto) => {
+  const known = await getSync(id);
+  const out = await giveChat(settings, id, chat, { auto, base: known?.version.replace('+', '') || undefined });
+  if (currentTab && !currentTab.incognito && out.status !== 'skipped') await setSync(id, out.version, await digest(chat.turns));
+  return out.status;
+};
+/** After every answer, when the person chose that in Settings. A problem is told once, not after every answer. */
 function giveAlong() {
   const id = chatId, chat = turnsOf(messages);
-  giving = giving.then(() => giveChat(settings, id, chat, true)).then(() => { giveProblem = ''; }, e => {
+  giving = giving.then(() => give(id, chat, true)).then(() => { giveProblem = ''; }, e => {
     if (giveProblem !== e.message) show(el('div', 'step bad', `Chat not sent to Strata: ${giveText(e)}`));
     giveProblem = e.message;
-  });
+  }).then(refollow);
+}
+/** Follow the open chat in Strata: each request waits there until the chat changes. Only while this panel is in view. */
+let follower = null, writing = null;
+const appWriting = on => { writing?.remove(); writing = on ? show(el('div', 'step', 'Strata is writing an answer in the app…')) : null; };
+function refollow() {
+  follower?.abort();
+  follower = null;
+  appWriting(false);
+  if (running || !messages.length || document.visibilityState !== 'visible' || !currentTab || currentTab.incognito || !settings.apiKey) return;
+  follower = new AbortController();
+  follow(chatId, follower.signal).catch(console.error);
+}
+async function follow(id, signal) {
+  const known = await getSync(id), pause = ms => new Promise(done => setTimeout(done, ms));
+  if (!known && !settings.sendChats) return;
+  // Look at once when this side went on since they last agreed.
+  let seen = known?.mine === await digest(turnsOf(messages).turns) ? known.version : '';
+  while (!signal.aborted) {
+    try {
+      const got = await readBack(settings, id, seen, signal);
+      // Not while a task runs in another panel of the group: it holds the chat.
+      const taken = got.unchanged || await navigator.locks.request(`run_${key}`, { ifAvailable: true }, lock => !!lock && takeIn(id, got, signal));
+      if (signal.aborted) return;
+      if (taken === 'ahead') {
+        if (giveProblem) await pause(10000); // the last try failed
+        if (!signal.aborted) giveAlong();
+        return;
+      }
+      if (taken) { seen = got.state; appWriting(got.writing); } else await pause(500);
+    } catch (e) {
+      if (signal.aborted) return;
+      appWriting(false);
+      await pause(3000); // closed, switched off, or not there
+    }
+  }
+}
+/** Take over what was added or changed in Strata. Nothing that only this side has is lost: then both stay as they are. */
+async function takeIn(id, { state, messages: theirs }, signal) {
+  const { turns } = turnsOf(messages), known = await getSync(id), mine = await digest(turns);
+  if (signal.aborted || running || id !== chatId) return false;
+  let both = 0;
+  while (both < turns.length && both < theirs.length && turns[both].role === theirs[both].role && turns[both].text === theirs[both].content) both++;
+  if (both === turns.length && both === theirs.length) { await setSync(id, state, mine); return true; }
+  if (both < turns.length && known?.mine !== mine) {
+    // Strata was closed when this side went on.
+    return both === theirs.length && settings.sendChats && messages.at(-1)?.role === 'assistant' ? 'ahead' : true;
+  }
+  messages = withTurns(messages, turns, both, theirs);
+  await save();
+  await setSync(id, state, await digest(turnsOf(messages).turns));
+  if (id === chatId && !running) restore();
+  return true;
 }
 const giveText = e => e.status === 404 ? 'this version of Strata can\'t receive chats yet.' : e.name === 'TimeoutError' ? "Strata didn't answer in time." : e.message;
 
@@ -369,6 +428,7 @@ async function run(text, { mode = $('mode').value, shown, prepare, links, whole 
   running = new AbortController();
   const { signal } = running;
   setRunning(true);
+  refollow();
   clearNote();
   show(el('div', 'user', shown || text), true).dir = 'auto';
   const start = messages.length;
@@ -451,7 +511,7 @@ async function run(text, { mode = $('mode').value, shown, prepare, links, whole 
     setRunning(false);
     offerRetry();
     save();
-    if (settings.sendChats && currentTab && !currentTab.incognito && messages.at(-1)?.role === 'assistant') giveAlong();
+    if (settings.sendChats && currentTab && !currentTab.incognito && messages.at(-1)?.role === 'assistant') giveAlong(); else refollow();
   }
 }
 function showUsage(tokens) {
@@ -563,6 +623,7 @@ function startNew() {
   $('copy').disabled = $('give').disabled = true;
   save();
   welcome();
+  refollow();
   readTab();
 }
 async function openChat(id) {
@@ -579,6 +640,7 @@ async function openChat(id) {
   }
   showChats(false);
   restore();
+  refollow();
   input.focus();
 }
 
@@ -643,7 +705,8 @@ $('give').onclick = async () => {
   $('give').disabled = true;
   say('Sending…');
   try {
-    const status = await giveChat(settings, chatId, turnsOf(messages));
+    const status = await give(chatId, turnsOf(messages), false);
+    refollow();
     say(status === 'unchanged' ? 'Strata already has this chat.' : status === 'updated' ? 'Updated in Strata.' : 'Added to the chat list in Strata.');
   } catch (e) {
     const file = el('button', '', 'Save a file instead');
@@ -671,10 +734,11 @@ chrome.tabs.onUpdated.addListener((id, change) => { if (id === tabId && (change.
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'session' && changes.pending?.newValue) takePending();
   const chat = area === 'session' && changes[`chat_${key}`]?.newValue;
-  if (chat && chat.by !== me && !running) { messages = chat.messages; chatId = chat.id; restore(); }
+  if (chat && chat.by !== me && !running) { messages = chat.messages; chatId = chat.id; restore(); refollow(); }
   if (area === 'local' && changes.chats && !$('history').hidden) { texts = null; drawChats(); }
-  if (area === 'local') { settings = await getSettings(); if (changes.shortcuts) { drawShortcuts(); if (!messages.length && log.querySelector('.empty')) welcome(); } if (changes.baseUrl || changes.apiKey) connect(); }
+  if (area === 'local') { settings = await getSettings(); if (changes.shortcuts) { drawShortcuts(); if (!messages.length && log.querySelector('.empty')) welcome(); } if (changes.baseUrl || changes.apiKey) connect(); if (changes.baseUrl || changes.apiKey || changes.sendChats) refollow(); }
 });
+document.addEventListener('visibilitychange', refollow);
 setInterval(() => { if (!models.length && !running && document.visibilityState === 'visible') connect(); }, 5000);
 
 settings = await getSettings();
@@ -685,4 +749,5 @@ drawShortcuts();
 restore();
 input.focus();
 await Promise.all([connect(), readTab()]);
+refollow();
 takePending();

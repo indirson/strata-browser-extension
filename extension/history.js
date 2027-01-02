@@ -16,7 +16,7 @@ export const saveChat = (id, messages, site) => locked(async () => {
   const next = [{ id, title, site: old?.site || site || '', at: Date.now() }, ...chats.filter(c => c.id !== id)];
   const dropped = next.splice(MAX);
   await chrome.storage.local.set({ [`chat:${id}`]: messages.map(m => ({ ...m, content: slim(m.content), links: m.role === 'assistant' ? m.links : undefined })), chats: next });
-  if (dropped.length) await chrome.storage.local.remove(dropped.map(c => `chat:${c.id}`));
+  if (dropped.length) await chrome.storage.local.remove(dropped.flatMap(c => [`chat:${c.id}`, `sync:${c.id}`]));
 });
 export const loadChat = async id => (await chrome.storage.local.get(`chat:${id}`))[`chat:${id}`] || null;
 /** The words of each chat, to search in: what the person saw, not the page text sent along. */
@@ -27,7 +27,7 @@ export const chatTexts = async ids => {
 };
 export const deleteChats = ids => locked(async () => {
   await chrome.storage.local.set({ chats: (await read()).filter(c => !ids.includes(c.id)) });
-  await chrome.storage.local.remove(ids.map(id => `chat:${id}`));
+  await chrome.storage.local.remove(ids.flatMap(id => [`chat:${id}`, `sync:${id}`]));
 });
 export const asText = messages => messages.filter(m => (m.role === 'user' || m.role === 'assistant') && (m.shown || m.content))
   .map(m => `**${m.role === 'user' ? 'Me' : 'Strata'}:**\n${m.shown || linked(m.content, m.links)}`).join('\n\n');
@@ -44,14 +44,28 @@ function fileText(text) {
   });
   return lines.join('\n') + (open && `\n${open}`);
 }
-/** What the two said, without the steps between and without page text. */
+/** Where this chat and its copy in Strata last agreed: `version` names Strata's, `mine` this one. */
+export const getSync = async id => (await chrome.storage.local.get(`sync:${id}`))[`sync:${id}`] || null;
+export const setSync = (id, version, mine) => chrome.storage.local.set({ [`sync:${id}`]: { version: version || '', mine } });
+export async function digest(turns) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(turns.map(t => [t.role, t.text])))));
+  return [...bytes.slice(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+/** The chat with Strata's turns after the `both` first ones, which are the same on both sides. */
+export function withTurns(messages, turns, both, theirs) {
+  const kept = both === turns.length ? messages : messages.slice(0, both ? turns[both - 1].end : 0);
+  return [...kept, ...theirs.slice(both).map(({ role, content }) => ({ role, content }))];
+}
+
+/** What the two said, without the steps between and without page text. `end`: where the turn ends in the chat. */
 export function turnsOf(messages) {
   const turns = [];
-  for (const m of messages) {
+  for (const [i, m] of messages.entries()) {
+    if (m.role === 'tool' && turns.at(-1)?.end === i) turns.at(-1).end++; // a call stays with its result
     const text = m.role === 'user' ? m.shown || m.content : m.role === 'assistant' ? linked(m.content || '', m.links) : '';
     if (!text.trim()) continue;
     // What was written between the steps of one task is one answer.
-    if (turns.at(-1)?.role === m.role) turns.at(-1).text += `\n\n${text.trim()}`; else turns.push({ role: m.role, text: text.trim() });
+    if (turns.at(-1)?.role === m.role) { turns.at(-1).text += `\n\n${text.trim()}`; turns.at(-1).end = i + 1; } else turns.push({ role: m.role, text: text.trim(), end: i + 1 });
   }
   return { title: (turns[0]?.text || 'Chat').replace(/\s+/g, ' ').trim().slice(0, 90), turns };
 }

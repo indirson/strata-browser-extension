@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Strata Browser Extension",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Chat with your local Strata model in the side panel. It can read pages and act on them, with your approval.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "contextMenus", "scripting", "storage", "tabs", "tabGroups", "notifications"],

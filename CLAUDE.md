@@ -12,6 +12,9 @@ A Manifest V3 extension for Brave: a side panel that talks to the model in the l
 - OpenAI-compatible at `http://127.0.0.1:<port>/v1`. The desktop app was found on port 47831; its server's own default is 8791. `common.js` tries both.
 - `/v1` accepts `chrome-extension://` origins. `/api/*` refuses them on purpose, so the extension cannot read chats in the Strata app. Do not work around that.
 - The one way in is `POST /v1/chats` (`giveChat()` in `common.js`): it adds a chat, or updates one this extension sent and nobody changed since. It needs the API key and **Receive chats** in Strata. It is our own addition to Strata (branch `chat-inbox` in `../strata-chat-import`), not in 0.2.49: other versions answer 404, and a Strata update removes it from this computer.
+- `POST /v1/chats/<key>` (`readBack()`; branch `chat-sync`) returns such a chat and waits up to 25 s for a change. It needs a second switch, **Send them back**. It is a POST because Chromium leaves the `Origin` header out of an extension's GET, and Strata finds the chat by origin and key.
+- `follow()` and `takeIn()` in `panel.js` keep the open chat in sync, only while the panel is visible. `sync:<id>` holds the last common state. `turnsOf()` in `history.js` and in Strata's `chat-inbox.mjs` must join messages the same way, or the two sides never agree.
+- `strata-changes/` holds those additions as patches, with the API and install steps. After a change in `../strata-chat-import`, make the patches again with `git format-patch 3a78c82..chat-sync` and test them with `git am --keep-cr --keep-non-patch`.
 - `auto: true` marks a chat sent without a click, so one deleted in Strata does not come back.
 - Models report `context_length` in `/v1/models`. `reasoning_effort: "none"` turns thinking off.
 - Each request has a fixed cost of several seconds on a partly offloaded model. Prefer fewer requests: send the page with the question, and return the new page state with each action.
